@@ -1,0 +1,8 @@
+X(reserved0)
+X(reserved1)
+X(reserved2)
+X(DestroyJavaVM)
+X(AttachCurrentThread)
+X(DetachCurrentThread)
+X(GetEnv)
+X(AttachCurrentThreadAsDaemon)

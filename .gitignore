@@ -1,0 +1,48 @@
+# --- build output / downloaded dependencies
+/build/
+/build-*/
+/deps/
+/dist/
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dll
+*.exe
+*.pdb
+oac
+
+# --- game files and anything extracted from them (never commit: proprietary)
+*.apk
+*.obb
+*.mpc
+*.bin
+*.pak
+*.ttf
+*.otf
+gamedata/
+lib/
+data/
+sdcard/
+prefs.txt
+hosts.txt
+
+# --- debug output
+screens/
+shot_*.rgba
+*.rgba
+*.png
+*.jpg
+*.log
+core
+core.*
+
+# --- misc
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+*.swp
+*~

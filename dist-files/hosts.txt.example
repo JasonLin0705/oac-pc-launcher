@@ -1,0 +1,7 @@
+# Reindirizza i server Gameloft verso un altro indirizzo (server privato).
+# Redirect Gameloft hosts to another address (private server).
+# Formato / format:  <nome-host o *.suffisso>  <ip o nome-host>
+# Togli il # davanti alle righe che ti servono e rinomina il file in hosts.txt
+#
+# eve.gameloft.com      127.0.0.1
+# *.gameloft.com        127.0.0.1

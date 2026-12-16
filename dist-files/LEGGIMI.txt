@@ -1,0 +1,31 @@
+Order & Chaos Online 4.2.5 per PC (Linux / Windows)
+====================================================
+
+Questo è un launcher che fa girare il client Android originale (libGame.so ARM64)
+su PC: traduce il codice ARM64 in x86-64 al volo (dynarmic) e imita Android
+(libc, OpenGL ES, audio OpenSL ES, JNI/Java) con SDL2.
+
+INSTALLAZIONE
+1. Copia nella cartella "gamedata" questi due file del gioco:
+     - l'APK della versione 4.2.5 (es. "Order and Chaos.apk")
+     - l'OBB: main.42321.com.gameloft.android.ANMP.GloftMMHM.obb
+2. Avvia:
+     - Windows: oac.exe
+     - Linux:   ./oac      (serve SDL2: pacchetto libsdl2-2.0-0 o sdl2-compat)
+Al primo avvio estrae da solo libGame.so e i font dall'APK.
+
+SERVER
+I server ufficiali Gameloft per questa versione non rispondono più
+("client_id ... not configured"), quindi il gioco si ferma su
+"No Internet connection". Per usare un server privato copia
+gamedata/hosts.txt.example in gamedata/hosts.txt e indica l'indirizzo
+del tuo server: il launcher reindirizza lì i nomi dei server Gameloft.
+
+CONTROLLI
+Il mouse fa da dito: clic = tocco, trascina = scorrimento.
+
+DIAGNOSTICA (variabili d'ambiente)
+  OAC_VERBOSE=1      log completo (Windows: oac.log accanto a oac.exe)
+  OAC_DESKTOP_GL=1   forza OpenGL desktop invece di OpenGL ES
+  OAC_NETLOG=1       log delle connessioni di rete
+I salvataggi e le impostazioni stanno in gamedata/ (data/, sdcard/, prefs.txt).

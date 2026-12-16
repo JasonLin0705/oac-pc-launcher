@@ -1,0 +1,207 @@
+// OpenGL ES 2 pass-through to the host GLES2 context created by SDL.
+#include "hle.h"
+#include <SDL.h>
+#include <SDL_opengles2_khrplatform.h>
+#include <SDL_opengles2_gl2platform.h>
+#include <SDL_opengles2_gl2.h>
+#include <atomic>
+#include <set>
+#include <mutex>
+#include <vector>
+#include <string>
+
+template <class F> struct GLThunk;
+template <class R, class... A> struct GLThunk<R (*)(A...)> {
+    static HleFn make(const char* name) {
+        return [name, fp = (R(*)(A...)) nullptr](JitCtx& c) mutable {
+            if (!fp) {
+                fp = (R(*)(A...))SDL_GL_GetProcAddress(name);
+                if (!fp) fatal("GL function %s missing on host", name);
+            }
+            ArgReader rd(c);
+            std::tuple<A...> a{rd.template get<A>()...};
+            if constexpr (std::is_void_v<R>) std::apply(fp, a);
+            else set_ret<R>(c, std::apply(fp, a));
+        };
+    }
+};
+#define GL(n) hle_reg(#n, GLThunk<decltype(&::n)>::make(#n))
+
+static void (*p_glCompressedTexImage2D)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, const void*);
+
+// ---------------------------------------------------------------- desktop GL fallback
+static bool g_desktop = false, g_es2compat = false, g_etc2 = false, g_etc1 = false;
+template <class T> static T glp(const char* n) { return (T)SDL_GL_GetProcAddress(n); }
+static bool has_ext(const char* e) {
+    auto gs = glp<const GLubyte* (*)(GLenum)>("glGetString");
+    const char* x = (const char*)gs(GL_EXTENSIONS);
+    if (x) return strstr(x, e) != nullptr;
+    auto gi = glp<void (*)(GLenum, GLint*)>("glGetIntegerv"); auto gsi = glp<const GLubyte* (*)(GLenum, GLuint)>("glGetStringi");
+    GLint n = 0; gi(0x821D /*GL_NUM_EXTENSIONS*/, &n);
+    for (GLint i = 0; gsi && i < n; i++) if (strcmp((const char*)gsi(GL_EXTENSIONS, i), e) == 0) return true;
+    return false;
+}
+void gles_set_desktop(bool d) {
+    g_desktop = d;
+    g_etc1 = has_ext("GL_OES_compressed_ETC1_RGB8_texture");
+    if (!d) { logf("GL: native OpenGL ES context (ETC1 %s)", g_etc1 ? "native" : "software"); return; }
+    g_es2compat = has_ext("GL_ARB_ES2_compatibility");
+    g_etc2 = has_ext("GL_ARB_ES3_compatibility");
+    auto en = glp<void (*)(GLenum)>("glEnable");
+    en(0x8642);   // GL_VERTEX_PROGRAM_POINT_SIZE
+    en(0x8861);   // GL_POINT_SPRITE (compatibility contexts)
+    logf("GL: desktop OpenGL fallback (ES2_compatibility %d, ETC1 via %s)", g_es2compat, g_etc1 ? "native" : g_etc2 ? "ETC2" : "software decode");
+}
+
+// ES 2 shaders on desktop GL: '#version 100' needs ARB_ES2_compatibility, else map to GLSL 1.20
+static void hle_glShaderSource(JitCtx& c) {
+    static auto fp = glp<void (*)(GLuint, GLsizei, const GLchar* const*, const GLint*)>("glShaderSource");
+    GLuint sh = (GLuint)c.x(0); GLsizei n = (GLsizei)c.x(1); auto strs = (const GLchar* const*)c.x(2); auto* lens = (const GLint*)c.x(3);
+    if (!g_desktop) { fp(sh, n, strs, lens); return; }
+    std::string src;
+    for (GLsizei i = 0; i < n; i++) src += (lens && lens[i] >= 0) ? std::string(strs[i], lens[i]) : std::string(strs[i]);
+    size_t p = src.find_first_not_of(" \t\r\n");
+    bool has_ver = p != std::string::npos && src.compare(p, 8, "#version") == 0;
+    std::string head;
+    if (g_es2compat) { if (!has_ver) head = "#version 100\n"; }
+    else {
+        if (has_ver) { size_t e = src.find('\n', p); src.erase(p, e == std::string::npos ? std::string::npos : e - p); }
+        head = "#version 120\n#define lowp\n#define mediump\n#define highp\n#define precision //\n";
+    }
+    src = head + src;
+    const GLchar* one = src.c_str(); fp(sh, 1, &one, nullptr);
+}
+
+static const GLubyte* hle_getstring_impl(GLenum name) {
+    static auto fp = glp<const GLubyte* (*)(GLenum)>("glGetString");
+    if (!g_desktop) return fp(name);
+    static std::string ver, ext;
+    if (name == GL_VERSION) { ver = std::string("OpenGL ES 2.0 (") + (const char*)fp(GL_VERSION) + ")"; return (const GLubyte*)ver.c_str(); }
+    if (name == GL_SHADING_LANGUAGE_VERSION) return (const GLubyte*)"OpenGL ES GLSL ES 1.00";
+    if (name == GL_EXTENSIONS) {
+        if (ext.empty()) {
+            const char* x = (const char*)fp(GL_EXTENSIONS);
+            ext = x ? x : "";
+            ext += " GL_OES_compressed_ETC1_RGB8_texture GL_OES_depth24 GL_OES_rgb8_rgba8 GL_OES_element_index_uint GL_OES_packed_depth_stencil GL_OES_texture_npot GL_OES_mapbuffer";
+        }
+        return (const GLubyte*)ext.c_str();
+    }
+    return fp(name);
+}
+static void hle_glGetString(JitCtx& c) { c.ret((u64)hle_getstring_impl((GLenum)c.x(0))); }
+
+// ETC1 software decoder (to RGB8), used when the host lacks ETC1/ETC2
+static void etc1_block(const u8* b, u8* out, int stride) {
+    static const int tbl[8][4] = {{2, 8, -2, -8}, {5, 17, -5, -17}, {9, 29, -9, -29}, {13, 42, -13, -42},
+                                  {18, 60, -18, -60}, {24, 80, -24, -80}, {33, 106, -33, -106}, {47, 183, -47, -183}};
+    u32 hi = (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3];
+    u32 lo = (b[4] << 24) | (b[5] << 16) | (b[6] << 8) | b[7];
+    bool diff = hi & 2, flip = hi & 1;
+    int c[2][3];
+    if (diff) {
+        int r = (hi >> 27) & 31, g = (hi >> 19) & 31, bl = (hi >> 11) & 31;
+        int dr = ((int)(hi >> 24) & 7), dg = ((int)(hi >> 16) & 7), db = ((int)(hi >> 8) & 7);
+        if (dr > 3) dr -= 8; if (dg > 3) dg -= 8; if (db > 3) db -= 8;
+        int r2 = r + dr, g2 = g + dg, b2 = bl + db;
+        auto x5 = [](int v) { return (v << 3) | (v >> 2); };
+        c[0][0] = x5(r); c[0][1] = x5(g); c[0][2] = x5(bl); c[1][0] = x5(r2 & 31); c[1][1] = x5(g2 & 31); c[1][2] = x5(b2 & 31);
+    } else {
+        auto x4 = [](int v) { return (v << 4) | v; };
+        c[0][0] = x4((hi >> 28) & 15); c[1][0] = x4((hi >> 24) & 15); c[0][1] = x4((hi >> 20) & 15);
+        c[1][1] = x4((hi >> 16) & 15); c[0][2] = x4((hi >> 12) & 15); c[1][2] = x4((hi >> 8) & 15);
+    }
+    int t[2] = {(int)(hi >> 5) & 7, (int)(hi >> 2) & 7};
+    for (int x = 0; x < 4; x++)
+        for (int y = 0; y < 4; y++) {
+            int i = x * 4 + y;
+            int sub = flip ? (y >= 2) : (x >= 2);
+            int msb = (lo >> (i + 16)) & 1, lsb = (lo >> i) & 1;
+            int idx = (msb << 1) | lsb;   // 0:+small 1:+large 2:-small 3:-large
+            int d = tbl[t[sub]][idx == 0 ? 0 : idx == 1 ? 1 : idx == 2 ? 2 : 3];
+            u8* px = out + y * stride + x * 3;
+            for (int k = 0; k < 3; k++) { int v = c[sub][k] + d; px[k] = (u8)(v < 0 ? 0 : v > 255 ? 255 : v); }
+        }
+}
+static std::vector<u8> etc1_decode(const u8* d, int w, int h) {
+    std::vector<u8> out((size_t)w * h * 3);
+    int bw = (w + 3) / 4, bh = (h + 3) / 4;
+    u8 blk[4 * 4 * 3];
+    for (int by = 0; by < bh; by++)
+        for (int bx = 0; bx < bw; bx++) {
+            etc1_block(d + ((size_t)by * bw + bx) * 8, blk, 12);
+            for (int y = 0; y < 4 && by * 4 + y < h; y++)
+                for (int x = 0; x < 4 && bx * 4 + x < w; x++) memcpy(&out[((size_t)(by * 4 + y) * w + bx * 4 + x) * 3], &blk[y * 12 + x * 3], 3);
+        }
+    return out;
+}
+
+static void hle_glCompressedTexImage2D(JitCtx& c) {
+    ArgReader rd(c);
+    GLenum target = rd.get<GLenum>(); GLint level = rd.get<GLint>(); GLenum fmt = rd.get<GLenum>();
+    GLsizei w = rd.get<GLsizei>(), h = rd.get<GLsizei>(); GLint border = rd.get<GLint>(); GLsizei sz = rd.get<GLsizei>();
+    const void* data = rd.get<const void*>();
+    static std::mutex m; static std::set<GLenum> seen;
+    { std::lock_guard<std::mutex> lk(m); if (seen.insert(fmt).second) logf("glCompressedTexImage2D: format 0x%x (%dx%d)", fmt, w, h); }
+    if (!p_glCompressedTexImage2D) p_glCompressedTexImage2D = (decltype(p_glCompressedTexImage2D))SDL_GL_GetProcAddress("glCompressedTexImage2D");
+    if (fmt == 0x8D64 && !g_etc1) {
+        if (g_etc2) { p_glCompressedTexImage2D(target, level, 0x9274 /*COMPRESSED_RGB8_ETC2*/, w, h, border, sz, data); return; }
+        static auto ps = glp<void (*)(GLenum, GLint)>("glPixelStorei");
+        static auto ti = glp<void (*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*)>("glTexImage2D");
+        auto rgb = etc1_decode((const u8*)data, w, h);
+        ps(GL_UNPACK_ALIGNMENT, 1);
+        ti(target, level, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+        ps(GL_UNPACK_ALIGNMENT, 4);
+        return;
+    }
+    p_glCompressedTexImage2D(target, level, fmt, w, h, border, sz, data);
+}
+
+static void* (*p_map)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
+static void* (*p_mapoes)(GLenum, GLenum);
+static GLboolean (*p_unmap)(GLenum);
+
+void hle_register_gles() {
+    GL(glActiveTexture); GL(glAttachShader); GL(glBindBuffer); GL(glBindFramebuffer); GL(glBindRenderbuffer); GL(glBindTexture);
+    GL(glBlendColor); GL(glBlendEquation); GL(glBlendFunc); GL(glBufferData); GL(glBufferSubData); GL(glCheckFramebufferStatus);
+    GL(glClear); GL(glClearColor); GL(glClearDepthf); GL(glClearStencil); GL(glColorMask); GL(glCompileShader);
+    GL(glCompressedTexSubImage2D); GL(glCopyTexSubImage2D); GL(glCreateProgram); GL(glCreateShader); GL(glCullFace);
+    GL(glDeleteBuffers); GL(glDeleteFramebuffers); GL(glDeleteProgram); GL(glDeleteRenderbuffers); GL(glDeleteShader);
+    GL(glDeleteTextures); GL(glDepthFunc); GL(glDepthMask); GL(glDepthRangef); GL(glDisable); GL(glDisableVertexAttribArray);
+    GL(glDrawArrays); GL(glDrawElements); GL(glEnable); GL(glEnableVertexAttribArray); GL(glFlush); GL(glFramebufferRenderbuffer);
+    GL(glFramebufferTexture2D); GL(glFrontFace); GL(glGenBuffers); GL(glGenerateMipmap); GL(glGenFramebuffers);
+    GL(glGenRenderbuffers); GL(glGenTextures); GL(glGetActiveAttrib); GL(glGetActiveUniform); GL(glGetAttribLocation);
+    GL(glGetError); GL(glGetFloatv); GL(glGetIntegerv); GL(glGetProgramInfoLog); GL(glGetProgramiv); GL(glGetShaderInfoLog);
+    GL(glGetShaderiv); GL(glGetString); GL(glGetUniformLocation); GL(glGetVertexAttribfv); GL(glGetVertexAttribiv); GL(glHint);
+    GL(glLineWidth); GL(glLinkProgram); GL(glPixelStorei); GL(glPolygonOffset); GL(glReadPixels); GL(glRenderbufferStorage);
+    GL(glSampleCoverage); GL(glScissor); GL(glShaderSource); GL(glStencilFunc); GL(glStencilMask); GL(glStencilOp);
+    GL(glTexImage2D); GL(glTexParameterf); GL(glTexParameteri); GL(glTexSubImage2D); GL(glUniform1f); GL(glUniform1fv);
+    GL(glUniform1i); GL(glUniform1iv); GL(glUniform2fv); GL(glUniform2iv); GL(glUniform3fv); GL(glUniform3iv); GL(glUniform4f);
+    GL(glUniform4fv); GL(glUniform4iv); GL(glUniformMatrix4fv); GL(glUseProgram); GL(glVertexAttrib4f); GL(glVertexAttribPointer);
+    GL(glViewport);
+    hle_reg("glCompressedTexImage2D", hle_glCompressedTexImage2D);
+    hle_reg("glShaderSource", hle_glShaderSource); hle_reg("glGetString", hle_glGetString);
+    hle_reg("glClearDepthf", [](JitCtx& c) {
+        static auto f = glp<void (*)(GLfloat)>("glClearDepthf"); static auto d = glp<void (*)(double)>("glClearDepth");
+        if (f) f(c.s(0)); else d(c.s(0));
+    });
+    hle_reg("glDepthRangef", [](JitCtx& c) {
+        static auto f = glp<void (*)(GLfloat, GLfloat)>("glDepthRangef"); static auto d = glp<void (*)(double, double)>("glDepthRange");
+        if (f) f(c.s(0), c.s(1)); else d(c.s(0), c.s(1));
+    });
+    // GLES1 leftovers: no-ops in a GLES2 context
+    hle_reg("glLoadIdentity", [](JitCtx&) {}); hle_reg("glMatrixMode", [](JitCtx&) {}); hle_reg("glShadeModel", [](JitCtx&) {});
+    hle_reg("glMapBufferOES", [](JitCtx& c) {
+        GLenum target = (GLenum)c.x(0);
+        if (!p_mapoes && !p_map) {
+            p_mapoes = (decltype(p_mapoes))SDL_GL_GetProcAddress("glMapBufferOES");
+            p_map = (decltype(p_map))SDL_GL_GetProcAddress("glMapBufferRange");
+        }
+        if (p_mapoes) { c.ret((u64)p_mapoes(target, (GLenum)c.x(1))); return; }
+        GLint size = 0; auto gbp = (void(*)(GLenum, GLenum, GLint*))SDL_GL_GetProcAddress("glGetBufferParameteriv"); gbp(target, GL_BUFFER_SIZE, &size);
+        c.ret((u64)p_map(target, 0, size, 0x0002 /*WRITE*/));
+    });
+    hle_reg("glUnmapBufferOES", [](JitCtx& c) {
+        if (!p_unmap) { p_unmap = (decltype(p_unmap))SDL_GL_GetProcAddress("glUnmapBufferOES"); if (!p_unmap) p_unmap = (decltype(p_unmap))SDL_GL_GetProcAddress("glUnmapBuffer"); }
+        c.ret(p_unmap((GLenum)c.x(0)));
+    });
+}
