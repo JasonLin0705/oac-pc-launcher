@@ -75,6 +75,12 @@ redirects those names when the game resolves them.
 | `dist-files/` | text files shipped next to the executable (readme, hosts example) |
 | `tools/` | small analysis helpers (disassembly, cross-references) that work on your own `libGame.so` |
 
+## License
+
+The launcher's own code is released under the GNU General Public License v3.0
+(see `LICENSE`). Copyright (C) 2026 feulalorenzo. The license covers this code only,
+not the game.
+
 ## Legal
 
 Order & Chaos Online is a trademark of Gameloft. This project is not affiliated with or
