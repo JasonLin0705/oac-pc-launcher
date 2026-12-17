@@ -14,12 +14,13 @@ import struct
 
 import characters
 import tables
+import skills
 import world
 from common import CERT, KEY, hexdump, log
 
 GS_PORT = 9001
 HANDLERS = {}
-QUIET = {0x15, 0x58, 0x223}  # battito del client ogni secondo
+QUIET = {0x15, 0x58, 0x223, 0x229}  # battito del client ogni secondo
 
 
 def handler(op):
@@ -296,6 +297,10 @@ def on_load_map_finish(s, p):
     log(f"GS mappa caricata, invio l'eroe {c['name']!r}")
     # 0x94 (libGame 0x5546d0): u64 id + dati dell'oggetto; per l'eroe il client usa l'oggetto creato con 0x44
     s.send(0x94, struct.pack("<Q", guid(c)) + hero_data(c))
+    s.send(0x246, skills.spell_init(c))
+    log(f"GS abilita': {[skills.name(x) for x in skills.bar(c)]}")
+    # di nuovo quando l'interfaccia di gioco e' pronta (il primo puo' arrivare prima della HUD)
+    asyncio.get_running_loop().call_later(6, lambda: s.send(0x246, skills.spell_init(c)))
     s.creatures = {}
     refresh_view(s)
 
@@ -339,6 +344,11 @@ def on_move_start(s, p):
 @handler(0x224)
 def on_move_stop(s, p):
     on_move(s, p, False)
+
+
+# varianti di movimento viste nei log (stesso inizio: u64 id, 4 float); 0x22a e 0x226 dopo il salto
+for _op in (0x226, 0x229, 0x22a):
+    handler(_op)(on_move_start)
 
 
 TLS_CTX = None
@@ -412,3 +422,10 @@ async def start_gs(port=GS_PORT):
     lsock.setblocking(False)
     log(f"game server in ascolto su :{port}")
     return _Server(lsock)
+
+
+@handler(0x138)
+def on_select_target(s, p):
+    """C->S 0x138: u64 guid della creatura toccata (bersaglio)."""
+    s.target = struct.unpack_from("<Q", p)[0] if len(p) >= 8 else 0
+    log(f"GS bersaglio {s.target:#x}")
