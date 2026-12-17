@@ -56,3 +56,15 @@ def delete(uid, cid):
             return None
         _save(left)
         return next(c for c in chars if c["id"] == cid)
+
+
+def update(cid, **fields):
+    """Aggiorna e salva i campi di un personaggio (es. posizione)."""
+    with _lock:
+        chars = _load()
+        for c in chars:
+            if c["id"] == cid:
+                c.update(fields)
+                _save(chars)
+                return c
+        return None

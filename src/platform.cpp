@@ -186,9 +186,17 @@ int platform_run(LoadedModule& game) {
             for (const char* p = taps; *p;) {
                 unsigned long long f; int tx, ty, n = 0;
                 if (sscanf(p, "%llu:%d,%d%n", &f, &tx, &ty, &n) != 3) break;
+                p += n;
+                // "f:x,y>x2,y2@len" drags from (x,y) to (x2,y2) and holds until frame f+len (joystick)
+                int x2 = tx, y2 = ty; unsigned long long len = 5;
+                if (sscanf(p, ">%d,%d@%llu%n", &x2, &y2, &len, &n) == 3) p += n;
                 if (frame == f) { logf("tap at frame %llu (%d,%d)", f, tx, ty); jni_call_native(N("MainActivity", "nativeTouchPressed"), activity, {(u64)tx, (u64)ty, 0}); }
-                if (frame == f + 5) jni_call_native(N("MainActivity", "nativeTouchReleased"), activity, {(u64)tx, (u64)ty, 0});
-                p += n; while (*p == ';' || *p == ' ') p++;
+                if (frame > f && frame <= f + 10 && frame < f + len && (x2 != tx || y2 != ty)) {
+                    int k = (int)(frame - f);
+                    jni_call_native(N("MainActivity", "nativeTouchMoved"), activity, {(u64)(tx + (x2 - tx) * k / 10), (u64)(ty + (y2 - ty) * k / 10), 0});
+                }
+                if (frame == f + len) jni_call_native(N("MainActivity", "nativeTouchReleased"), activity, {(u64)x2, (u64)y2, 0});
+                while (*p == ';' || *p == ' ') p++;
             }
         }
         // OAC_KEYS="frame:text;..." types text into the open text field and presses Enter (scripted tests)

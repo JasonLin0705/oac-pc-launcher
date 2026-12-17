@@ -14,11 +14,12 @@ import struct
 
 import characters
 import tables
+import world
 from common import CERT, KEY, hexdump, log
 
 GS_PORT = 9001
 HANDLERS = {}
-QUIET = {0x15, 0x58}  # battito del client ogni secondo
+QUIET = {0x15, 0x58, 0x223}  # battito del client ogni secondo
 
 
 def handler(op):
@@ -74,9 +75,10 @@ class Session:
         self.peer = writer.get_extra_info("peername")
         self.uid = None
 
-    def send(self, op, payload=b""):
+    def send(self, op, payload=b"", quiet=False):
         pkt = struct.pack("<HHH", len(payload) + 6, op, 0) + payload
-        log(f"GS S->C 0x{op:03x} len={len(payload)}\n{hexdump(payload)}")
+        if not quiet:
+            log(f"GS S->C 0x{op:03x} len={len(payload)}\n{hexdump(payload)}")
         self.w.write(pkt)
 
     async def run(self):
@@ -102,6 +104,9 @@ class Session:
         except (ConnectionError, ssl.SSLError) as e:
             log(f"GS errore connessione: {e!r}")
         log(f"GS disconnesso {self.peer}")
+        c = getattr(self, "hero", None)
+        if c is not None and "pos" in c:
+            characters.update(c["id"], pos=c["pos"], facing=c.get("facing", 0.0))
         self.w.close()
 
 
@@ -291,6 +296,49 @@ def on_load_map_finish(s, p):
     log(f"GS mappa caricata, invio l'eroe {c['name']!r}")
     # 0x94 (libGame 0x5546d0): u64 id + dati dell'oggetto; per l'eroe il client usa l'oggetto creato con 0x44
     s.send(0x94, struct.pack("<Q", guid(c)) + hero_data(c))
+    s.creatures = {}
+    refresh_view(s)
+
+
+VIEW_RADIUS = 40.0
+
+
+def refresh_view(s):
+    """Manda (0x94) le creature entrate nel raggio di vista dell'eroe."""
+    c = getattr(s, "hero", None)
+    if c is None or not hasattr(s, "creatures"):
+        return
+    new = [cr for cr in world.creatures_near(c.get("map", 1), tuple(c.get("pos", (0, 0, 0))), VIEW_RADIUS)
+           if cr.guid not in s.creatures]
+    for cr in new:
+        s.creatures[cr.guid] = cr
+        s.send(0x94, struct.pack("<Q", cr.guid) + cr.data(), quiet=True)
+    if new:
+        log(f"GS creature inviate: {len(new)} (totale {len(s.creatures)})")
+
+
+def on_move(s, p, moving):
+    """0x223 movimento (45 byte) / 0x224 fermo (29 byte): u64 id, float x, y, z, float angolo, u32, u8
+    (1 in movimento), poi in 0x223 altri 16 byte (direzione/velocita', da decodificare)."""
+    c = getattr(s, "hero", None)
+    if c is None or len(p) < 24:
+        return
+    x, y, z, o = struct.unpack_from("<4f", p, 8)
+    if all(math.isfinite(v) for v in (x, y, z, o)):
+        c["pos"], c["facing"] = [x, y, z], o
+        refresh_view(s)
+        if not moving:
+            characters.update(c["id"], pos=c["pos"], facing=o)
+
+
+@handler(0x223)
+def on_move_start(s, p):
+    on_move(s, p, True)
+
+
+@handler(0x224)
+def on_move_stop(s, p):
+    on_move(s, p, False)
 
 
 TLS_CTX = None

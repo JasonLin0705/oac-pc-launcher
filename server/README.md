@@ -26,6 +26,7 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `accounts.py` | account locali (dalla 1.3), creati al primo login |
 | `certgen.py` | certificato TLS autofirmato generato al primo avvio |
 | `lobby.py` | lobby GLXFaceBookLobby (TCP 9002, uguale alla 1.3): login, lista stanze, ingresso nella stanza |
+| `world.py` | creature e NPC del mondo dalle tabelle del client (creature_spawns, creature_proto, creature_appearance) |
 | `gs.py` | game server (TCP 9001 in chiaro): login, lista, controllo nome, creazione dei personaggi e ingresso nel mondo |
 | `characters.py` | personaggi salvati in `data/characters.json` (per account) |
 | `tables.py` | tabelle del gioco lette dall'OBB del giocatore (`gamedata/*.obb`, o `$OAC_OBB`) |
@@ -54,8 +55,11 @@ Protocollo del game server (in `gs.py` i dettagli): frame `u16 lunghezza | u16 o
 login 0x04→0x05, controllo nome 0x5c→0x5d, creazione 0x47→0x48, lista 0x4b→0x4c,
 PLAY 0x43→0x44 (login personaggio) + 0x4d (carica mappa), mappa caricata 0x4e→0x94 (dati dell'eroe).
 
-L'eroe entra nel mondo (mappa 1). Prossimi passi: richieste del client in gioco (0x443, 0x224, 0x50e, ...),
-movimento e salvataggio della posizione, creature e oggetti attorno.
+L'eroe entra nel mondo (mappa 1), si muove (0x223 movimento, 0x224 fermo: la posizione viene salvata) e vede
+creature e NPC entro 40 m (0x94 con id di tipo 0x40a).
+Per le prove: `OAC_TAPS` accetta anche `frame:x,y>x2,y2@durata` (trascina e tiene premuto, es. il joystick
+`5950:200,560>200,440@200`).
+Prossimi passi: richieste del client in gioco (0x443, 0x50e, ...), combattimento, NPC, zaino.
 
 ## Prova automatica
 
