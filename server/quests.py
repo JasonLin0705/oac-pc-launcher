@@ -11,6 +11,7 @@ Pacchetti (libGame 4.2.5; tra parentesi il numero 1.3):
         (0x331640, come la 1.3), u32 n, u64 npc, n x (u32, u32) (0x50c)
   S->C 0x455 tipi 9..12 (ricompensa): u32 titolo, u32 testo, u32, poi la stessa coda dell'offerta
   S->C 0x458 QUEST_COMPLETE   (0x2f72e4) u32 quest, u32 n, u64 npc, n x (u32, u32) (0x50e)
+  S->C 0x44c QUEST_UPDATE_KILL u32 quest, u32 obiettivo, u32 conteggio (0x332094 -> voce +0x10 + i*4) (0x512)
   S->C 0x454 QUEST_STATUS   u8 n, n x (u64 creatura, u32 stato) (0x555cdc -> vtable+0x318 = 0x2fef5c,
         stato a +0x12c; icone 0x2fe82c): 1/2 livello troppo basso, 4 in corso, 5 disponibile speciale,
         6 verde, 7 normale, 8 rossa; 9 da consegnare speciale, 10 verde, 11 normale, 12 rossa (0x50a)
@@ -226,3 +227,23 @@ def hero_block(c):
     class _S:
         hero = c
     return Quests(_S()).hero_block()
+
+
+def on_kill(s, entry, log):
+    """Una creatura uccisa conta per gli obiettivi "uccidi" delle quest attive."""
+    if getattr(s, "quests", None) is None:
+        s.quests = Quests(s)
+    qs = s.quests
+    changed = False
+    for q, counts in qs.active().items():
+        if int(q) not in QUESTS:
+            continue
+        for i, (k, e, n) in enumerate(objectives(int(q))):
+            if k == "kill" and e == entry and counts[i] < n:
+                counts[i] += 1
+                s.send(0x44c, struct.pack("<III", int(q), i, counts[i]))
+                log(f"GS quest {q}: obiettivo {i} {counts[i]}/{n}")
+                changed = True
+    if changed:
+        qs.save()
+        qs.refresh()

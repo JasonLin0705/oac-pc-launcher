@@ -143,6 +143,8 @@ class Combat:
             self.stop_auto()
         asyncio.ensure_future(self.corpse(cr))
         self.give_xp(kill_xp(self.hero.get("level", 1), cr.level))
+        import quests
+        quests.on_kill(self.s, cr.entry, log)
 
     async def corpse(self, cr):
         """Il cadavere resta CORPSE_S secondi, poi sparisce; dopo RESPAWN_S il mostro ricompare."""
