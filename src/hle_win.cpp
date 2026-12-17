@@ -220,6 +220,7 @@ static i64 w_write(int fd, const void* b, size_t n) {
     }
 }
 static int w_close(int fd) {
+    hle_probe_closed(fd);
     std::shared_ptr<FdEnt> e;
     { std::lock_guard<std::mutex> lk(g_fd_m); if (fd < 3 || fd >= (int)g_fds.size() || !g_fds[fd]) return fail(L_EBADF); e = std::move(g_fds[fd]); }
     if (e->kind == FK::File) _close(e->crt);
@@ -300,6 +301,7 @@ static void w_fcntl(JitCtx& c) {
 }
 static void w_ioctl(JitCtx& c) {
     int fd = (int)c.x(0); u32 req = (u32)c.x(1); u64 arg = c.x(2);
+    hle_probe_ioctl(fd, req);
     auto e = fd_get(fd); if (!e) { c.ret((u64)(i64)fail(L_EBADF)); return; }
     if (req == 0x541B) {   // FIONREAD
         u_long v = 0; if (e->kind == FK::Socket) ioctlsocket(e->s, FIONREAD, &v);
@@ -338,7 +340,9 @@ static int w_socket(int d, int t, int p) {
     if (s == INVALID_SOCKET) return wsafail();
     auto e = mk(FK::Socket); e->s = s;
     if (t & 04000) { e->nonblock = true; set_nb(s, true); }
-    return fd_new(e);
+    int fd = fd_new(e);
+    for (int old : hle_probe_socket_created(fd, ht == 2)) w_close(old);
+    return fd;
 }
 static bool netlog() { static bool v = getenv("OAC_NETLOG") != nullptr; return v; }
 static int w_connect(int fd, const void* a, u32 l) {

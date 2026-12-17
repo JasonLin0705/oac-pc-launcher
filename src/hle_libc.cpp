@@ -408,6 +408,7 @@ static void hle_fcntl(JitCtx& c) {
 }
 static void hle_ioctl(JitCtx& c) {
     int fd = (int)c.x(0); unsigned long req = c.x(1); u64 arg = c.x(2);
+    hle_probe_ioctl(fd, req);
     int r = ::ioctl(fd, req, (void*)arg);
     if (r < 0) set_errno(c, errno);
     c.ret((u64)(i64)r);
@@ -480,7 +481,15 @@ static int my_pipe(int* fds) { return ::pipe(fds); }
 static int my_eventfd(unsigned v, int fl) { int f = 0; if (fl & 04000) f |= EFD_NONBLOCK; if (fl & 02000000) f |= EFD_CLOEXEC; return ::eventfd(v, f); }
 static int my_epoll_create(int n) { return ::epoll_create(n); }
 static int my_epoll_create1(int fl) { return ::epoll_create1(fl ? EPOLL_CLOEXEC : 0); }
-static int my_socket(int d, int t, int p) { int ht = t & 0xf; if (t & 04000) ht |= SOCK_NONBLOCK; if (t & 02000000) ht |= SOCK_CLOEXEC; return ::socket(d, ht, p); }
+static bool fdlog() { static bool v = getenv("OAC_FDLOG") != nullptr; return v; }
+static int my_socket(int d, int t, int p) {
+    int ht = t & 0xf; if (t & 04000) ht |= SOCK_NONBLOCK; if (t & 02000000) ht |= SOCK_CLOEXEC;
+    int r = ::socket(d, ht, p); int e = errno;
+    for (int old : hle_probe_socket_created(r, (t & 0xf) == 2)) ::close(old);
+    if (fdlog()) { u64 lr = cur_thread()->last_lr; auto* m = elf_module_for(lr); logf("[t%d] socket(%d,%x,%d) -> %d from %s+%llx", cur_thread()->id, d, t, p, r, m ? m->name.c_str() : "?", (unsigned long long)(m ? lr - (u64)m->base : lr)); }
+    errno = e; return r;
+}
+static int my_close(int fd) { hle_probe_closed(fd); int r = ::close(fd); int e = errno; if (fdlog()) logf("[t%d] close(%d) -> %d", cur_thread()->id, fd, r); errno = e; return r; }
 static hostent* my_gethostbyname(const char* n) {
     if (getenv("OAC_NETTRACE")) { extern int g_trace_tid; g_trace_tid = cur_thread()->id; }
     n = host_redirect(n);
@@ -528,7 +537,7 @@ static void register_os() {
 #define W(n) hle_regw(#n, &::n)
 #define WF(n, f) hle_regw(n, f)
     WF("mmap", my_mmap); W(munmap);
-    hle_reg("open", hle_open); W(close); W(read); W(write); W(lseek); W(pread);
+    hle_reg("open", hle_open); WF("close", my_close); W(read); W(write); W(lseek); W(pread);
     WF("stat", my_stat); WF("fstat", my_fstat); WF("access", my_access);
     WF("chdir", my_chdir); WF("rename", my_rename); WF("remove", my_remove); WF("unlink", my_unlink); WF("mkstemp", my_mkstemp);
     hle_reg("fcntl", hle_fcntl); hle_reg("ioctl", hle_ioctl);

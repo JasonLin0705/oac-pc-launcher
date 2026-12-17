@@ -2,6 +2,7 @@
 #include "cpu.h"
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 // registry used by the ELF import resolver
 void hle_reg(const std::string& name, HleFn fn);
@@ -9,6 +10,14 @@ void hle_reg_data(const std::string& name, u64 addr);
 template <class F> inline void hle_regw(const std::string& name, F* f) { hle_reg(name, wrap(f)); }
 u64 hle_resolve(const std::string& name, bool is_func);
 void hle_dump_stats();
+
+// libGame's MAC-address lookup opens a UDP socket for SIOCGIFCONF and never closes it, and it
+// runs every frame: without help the process runs out of descriptors in about a minute.
+// socket(): remember the creating call site; ioctl(SIOCGIFCONF): mark the fd as such a probe;
+// the next socket() from the same call site returns the fds to close (the old probes).
+std::vector<int> hle_probe_socket_created(int fd, bool dgram);
+void hle_probe_ioctl(int fd, unsigned long req);
+void hle_probe_closed(int fd);
 
 void hle_register_libc();
 void hle_register_pthread();

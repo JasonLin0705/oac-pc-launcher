@@ -5,6 +5,7 @@
 #include "jni.h"
 #include <SDL.h>
 #include <chrono>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -17,6 +18,43 @@ void gles_set_desktop(bool desktop);
 void platform_message(const char* title, const char* text) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, text, nullptr); }
 void platform_swap() { SDL_GL_SwapWindow(g_win); }
 void platform_get_size(int& w, int& h) { w = g_w; h = g_h; }
+
+// ------------------------------------------------------------- soft keyboard
+// Mirrors com.gameloft...GloftMMHM.c: the game opens it with setKeyboard(mode != 0), polls
+// isKeyboardRequired / getKeyboardText, and gets onKeyboardFinish(text) on Enter.
+static std::mutex g_kb_m;
+static bool g_kb_active = false, g_kb_ret = false, g_kb_pw = false, g_kb_finish = false;
+static int g_kb_max = 250;
+static std::string g_kb_text;
+void platform_kb_open(int maxlen, bool password) {
+    std::lock_guard<std::mutex> lk(g_kb_m);
+    if (!g_kb_active) { g_kb_active = true; g_kb_ret = false; g_kb_max = maxlen > 0 ? maxlen : 250; }
+    g_kb_pw = password;
+    logf("keyboard open (max %d%s)", g_kb_max, password ? ", password" : "");
+    SDL_StartTextInput();
+}
+void platform_kb_close() {
+    std::lock_guard<std::mutex> lk(g_kb_m);
+    if (g_kb_active) logf("keyboard closed");
+    g_kb_active = false; g_kb_ret = true;
+    SDL_StopTextInput();
+}
+void platform_kb_set_text(const std::string& s) { std::lock_guard<std::mutex> lk(g_kb_m); g_kb_text = s; }
+std::string platform_kb_text() {
+    std::lock_guard<std::mutex> lk(g_kb_m);
+    size_t a = g_kb_text.find_first_not_of(" \t"), b = g_kb_text.find_last_not_of(" \t");
+    return a == std::string::npos ? std::string() : g_kb_text.substr(a, b - a + 1);
+}
+bool platform_kb_active() { std::lock_guard<std::mutex> lk(g_kb_m); return g_kb_active; }
+bool platform_kb_returned() { std::lock_guard<std::mutex> lk(g_kb_m); return g_kb_ret; }
+static void kb_type(const char* utf8) {
+    std::lock_guard<std::mutex> lk(g_kb_m);
+    if (!g_kb_active) return;
+    for (const char* p = utf8; *p; p++)
+        if ((unsigned char)*p >= 0x20 && (unsigned char)*p < 0x7f && (int)g_kb_text.size() < g_kb_max) g_kb_text += *p;
+}
+static void kb_backspace() { std::lock_guard<std::mutex> lk(g_kb_m); if (g_kb_active && !g_kb_text.empty()) g_kb_text.pop_back(); }
+static void kb_enter() { std::lock_guard<std::mutex> lk(g_kb_m); if (g_kb_active) { g_kb_ret = true; g_kb_finish = true; } }
 
 static std::string N(const char* cls, const char* m) {
     std::string s = std::string("Java_") + kPkg + "_" + cls + "_" + m;
@@ -117,6 +155,13 @@ int platform_run(LoadedModule& game) {
             case SDL_MOUSEBUTTONUP:
                 if (e.button.button == SDL_BUTTON_LEFT) { mouse_down = false; jni_call_native(N("MainActivity", "nativeTouchReleased"), activity, {(u64)e.button.x, (u64)e.button.y, 0}); }
                 break;
+            case SDL_TEXTINPUT: kb_type(e.text.text); break;
+            case SDL_KEYDOWN:
+                if (e.key.keysym.sym == SDLK_BACKSPACE) kb_backspace();
+                else if (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER || e.key.keysym.sym == SDLK_ESCAPE) kb_enter();
+                else if (e.key.keysym.sym == SDLK_v && (e.key.keysym.mod & KMOD_CTRL) && SDL_HasClipboardText()) {
+                    char* c = SDL_GetClipboardText(); kb_type(c); SDL_free(c); }
+                break;
             case SDL_WINDOWEVENT:
                 if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
                     g_w = e.window.data1; g_h = e.window.data2;
@@ -144,6 +189,25 @@ int platform_run(LoadedModule& game) {
                 if (frame == f) { logf("tap at frame %llu (%d,%d)", f, tx, ty); jni_call_native(N("MainActivity", "nativeTouchPressed"), activity, {(u64)tx, (u64)ty, 0}); }
                 if (frame == f + 5) jni_call_native(N("MainActivity", "nativeTouchReleased"), activity, {(u64)tx, (u64)ty, 0});
                 p += n; while (*p == ';' || *p == ' ') p++;
+            }
+        }
+        // OAC_KEYS="frame:text;..." types text into the open text field and presses Enter (scripted tests)
+        if (const char* keys = getenv("OAC_KEYS")) {
+            for (const char* p = keys; *p;) {
+                unsigned long long f; int n = 0;
+                if (sscanf(p, "%llu:%n", &f, &n) != 1 || !n) break;
+                p += n; const char* e2 = strchr(p, ';'); std::string t(p, e2 ? e2 - p : strlen(p));
+                if (frame == f) { logf("keys at frame %llu: %s", f, t.c_str()); kb_type(t.c_str()); kb_enter(); }
+                p += t.size(); while (*p == ';' || *p == ' ') p++;
+            }
+        }
+        {
+            std::string done; bool fin = false;
+            { std::lock_guard<std::mutex> lk(g_kb_m); if (g_kb_finish) { g_kb_finish = false; fin = true; done = g_kb_text; } }
+            if (fin) {
+                logf("keyboard finish: %s", g_kb_pw ? "(password)" : done.c_str());
+                jni_call_native(N("GameRenderer", "onKeyboardFinish"), cls_rend, {(u64)jstr(platform_kb_text())});
+                platform_kb_close();
             }
         }
         if (frame == 60) jni_call_native(N("PackageUtils_JNIBridge", "SetConnectionType"), cls_bridge, {1});

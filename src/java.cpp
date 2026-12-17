@@ -112,7 +112,14 @@ void java_register_all() {
 
     // rendering / keyboard
     J("swapEGLBuffers", "()V", [](JObject*, const A&) { platform_swap(); return 0; });
-    Jint("isKeyboardRequired", 0); Jint("isReturnkeyboard", 0); Jstr("getKeyboardText", "");
+    J("isKeyboardRequired", "()I", [](JObject*, const A&) { return (u64)platform_kb_active(); });
+    J("isReturnkeyboard", "()I", [](JObject*, const A&) { return (u64)platform_kb_returned(); });
+    J("getKeyboardText", "()Ljava/lang/String;", [](JObject*, const A&) { return S(platform_kb_text()); });
+    J("setKeyboard", "(ILjava/lang/String;IIIIII)V", [](JObject*, const A& a) {
+        i32 mode = (i32)a[0].i;
+        if (mode != 0) platform_kb_open((i32)a[2].i, mode == 2); else platform_kb_close();
+        return 0; });
+    J("setKeyboardText", "(Ljava/lang/String;)V", [](JObject*, const A& a) { platform_kb_set_text(sarg(a, 0)); return 0; });
 
     // paths
     J("getObbFileName", "(I)Ljava/lang/String;", [](JObject*, const A& a) {
@@ -147,7 +154,7 @@ void java_register_all() {
     J("GetDiskFreeSpace", "()J", [](JObject*, const A&) { return (u64)(8ull << 30); });
     J("GetDiskTotalSpace", "()J", [](JObject*, const A&) { return (u64)(64ull << 30); });
     Jint("IsWifiEnable", 1); Jint("IsWifiEnabled", 1); Jbool("IsWifiEnable", true); Jint("IsSimReady", 0);
-    Jint("getNetworkType", 1); Jint("IsDeviceInChina", 0); Jint("checkDeviceRooted", 0); Jint("checkAppDescrypted", 0);
+    Jint("getNetworkType", 2); /* 2 = Wi-Fi, 1 = mobile */ Jint("IsDeviceInChina", 0); Jint("checkDeviceRooted", 0); Jint("checkAppDescrypted", 0);
     Jint("GetHeadphoneState", 0); Jint("IsMusicActive", 0); Jint("isExternalMusicActive", 0);
 
     // preferences: (key, file, default)

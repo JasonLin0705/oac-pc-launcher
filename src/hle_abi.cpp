@@ -336,3 +336,31 @@ void hle_register_abi() {
 std::array<u64, 2> abi_dbl_to_quad(double d);
 static void hle_wcstold(JitCtx& c) { double d = g_wcstod((const gwchar*)c.x(0), (gwchar**)c.x(1)); c.set_vec(0, abi_dbl_to_quad(d)); }
 std::string abi_w2u(const u32* w) { return w2u(w); }
+
+// ---------------------------------------------------------------- leaked SIOCGIFCONF probe sockets
+static std::mutex g_probe_m;
+static std::unordered_map<int, u64> g_sock_site;      // dgram fd -> guest call site of socket()
+static std::unordered_map<int, u64> g_probe;          // fd used for SIOCGIFCONF -> call site
+std::vector<int> hle_probe_socket_created(int fd, bool dgram) {
+    std::vector<int> stale;
+    if (fd < 0) return stale;
+    u64 site = cur_thread()->last_lr;
+    std::lock_guard<std::mutex> lk(g_probe_m);
+    for (auto it = g_probe.begin(); it != g_probe.end();) {
+        if (it->second == site && it->first != fd) { stale.push_back(it->first); g_sock_site.erase(it->first); it = g_probe.erase(it); }
+        else ++it;
+    }
+    g_probe.erase(fd);
+    if (dgram) g_sock_site[fd] = site; else g_sock_site.erase(fd);
+    return stale;
+}
+void hle_probe_ioctl(int fd, unsigned long req) {
+    if (req != 0x8912) return;   // SIOCGIFCONF
+    std::lock_guard<std::mutex> lk(g_probe_m);
+    auto it = g_sock_site.find(fd);
+    if (it != g_sock_site.end()) g_probe[fd] = it->second;
+}
+void hle_probe_closed(int fd) {
+    std::lock_guard<std::mutex> lk(g_probe_m);
+    g_sock_site.erase(fd); g_probe.erase(fd);
+}
