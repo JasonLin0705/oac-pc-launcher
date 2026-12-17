@@ -16,6 +16,7 @@ import characters
 import tables
 import skills
 import world
+import combat
 from common import CERT, KEY, hexdump, log
 
 GS_PORT = 9001
@@ -428,7 +429,25 @@ async def start_gs(port=GS_PORT):
 def on_select_target(s, p):
     """C->S 0x138: u64 guid della creatura toccata (bersaglio)."""
     s.target = struct.unpack_from("<Q", p)[0] if len(p) >= 8 else 0
-    log(f"GS bersaglio {s.target:#x}")
+    log(f"GS attacco su {s.target:#x}")
+    fight(s).start_auto(s.target)
+
+
+def fight(s):
+    if getattr(s, "combat", None) is None:
+        s.combat = combat.Combat(s)
+    s.hero_guid = guid(s.hero)
+    return s.combat
+
+
+@handler(0x247)
+def on_cast(s, p):
+    """C->S 0x247: u32 abilita', u64 bersaglio."""
+    if getattr(s, "hero", None) is None or len(p) < 12:
+        return
+    spell, tgt = struct.unpack_from("<IQ", p)
+    log(f"GS lancio {skills.name(spell)} ({spell}) su {tgt:#x}")
+    fight(s).cast(spell, tgt)
 
 
 @handler(0x50c)
