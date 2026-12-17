@@ -180,6 +180,7 @@ def hero_fields(c):
     f[7] = f[8] = c.get("max_hp", 250)
     f[10] = f[11] = c.get("max_mp", 100)
     f[19], f[20], f[21], f[22] = fbits(6.0), fbits(0.0), fbits(6.0), fbits(0.0)
+    f[combat.XP], f[combat.XP_NEXT] = c.get("xp", 0), combat.xp_next(f[3])
     return f
 
 

@@ -22,6 +22,7 @@ import asyncio
 import random
 import struct
 
+import characters
 from common import log
 
 SWING_S = 2.0       # cadenza dell'attacco automatico
@@ -53,6 +54,23 @@ def status(cr):
 
 def target_struct(guid, pos):
     return struct.pack("<IQ3f", 0, guid, *pos)
+
+
+# campi dell'eroe: 3 livello; esperienza e soglia come nella 1.3 (52/53) spostati di uno dal 32 in poi
+LEVEL, XP, XP_NEXT = 3, 53, 54
+MAX_LEVEL = 60
+
+
+def xp_next(level):
+    """Esperienza per passare al livello successivo (formula nostra, come nel server 1.3)."""
+    return int(100 + 80 * (level - 1) ** 1.6)
+
+
+def kill_xp(hero_level, mob_level):
+    base = 20 + 10 * mob_level
+    diff = mob_level - hero_level
+    mult = max(0.0, min(1.5, 1 + 0.1 * diff)) if diff > -5 else 0.0
+    return max(1 if diff > -8 else 0, int(base * mult))
 
 
 class Combat:
@@ -124,6 +142,7 @@ class Combat:
         if self.target == cr.guid:
             self.stop_auto()
         asyncio.ensure_future(self.corpse(cr))
+        self.give_xp(kill_xp(self.hero.get("level", 1), cr.level))
 
     async def corpse(self, cr):
         """Il cadavere resta CORPSE_S secondi, poi sparisce; dopo RESPAWN_S il mostro ricompare."""
@@ -139,6 +158,19 @@ class Combat:
             log(f"GS creatura {cr.guid:#x} ricomparsa")
         except Exception as e:  # noqa: BLE001
             log(f"GS errore ricomparsa: {e!r}")
+
+    def give_xp(self, amount):
+        c = self.hero
+        lvl, xp = c.get("level", 1), c.get("xp", 0) + amount
+        up = False
+        while lvl < MAX_LEVEL and xp >= xp_next(lvl):
+            xp -= xp_next(lvl)
+            lvl += 1
+            up = True
+        c["level"], c["xp"] = lvl, xp
+        characters.update(c["id"], level=lvl, xp=xp)
+        self.s.send(0x9e, value_update(self.hero_guid(), {LEVEL: lvl, XP: xp, XP_NEXT: xp_next(lvl)}))
+        log(f"GS esperienza +{amount}: livello {lvl}, {xp}/{xp_next(lvl)}" + (" - LIVELLO SUPERIORE" if up else ""))
 
     # ------------------------------------------------------------------ abilità
     def cast(self, spell, guid):
