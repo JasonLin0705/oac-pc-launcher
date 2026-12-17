@@ -9,6 +9,7 @@ Gli opcode sono diversi dalla 1.3: login 0x04 -> 0x05, crea 0x47 -> 0x48, lista 
 import asyncio
 import socket
 import ssl
+import math
 import struct
 
 import characters
@@ -161,6 +162,47 @@ def char_record(c):
     return out
 
 
+def fbits(x):
+    return struct.unpack("<I", struct.pack("<f", x))[0]
+
+
+def hero_fields(c):
+    """Campi dell'eroe in gioco: quelli della lista piu' vita, mana e velocita' (indici come nella 1.3,
+    da verificare in 4.2.5: 7/8 vita, 10/11 mana, 19..22 velocita' come float)."""
+    f = char_fields(c)
+    f[7] = f[8] = c.get("max_hp", 250)
+    f[10] = f[11] = c.get("max_mp", 100)
+    f[19], f[20], f[21], f[22] = fbits(6.0), fbits(0.0), fbits(6.0), fbits(0.0)
+    return f
+
+
+# i 23 campi letti dal metodo virtuale +0x350 dell'eroe (libGame 0x2f1110), in quest'ordine
+HERO_EXTRA = (38, 39, 40, 41, 42, 43, 44, 45, 46, 25, 26, 48, 27, 28, 50, 29, 30, 51, 52, 53, 54, 56, 55)
+
+
+def hero_data(c):
+    """Dati dell'eroe per 0x94 (creazione oggetto), letti da libGame 0x2c9b10:
+    0x2f0a90 -> 0x2f0d20 -> 0x2c6cb0 posizione: u32 mappa, u64, 6 float (posizione, direzione), u32;
+    31 u32 (campi 1..31; 19 e 20 float); u8, u8, u8, u32, u32 quanti + voci (0);
+    stringa nome, stringa nome, u32; 61 u32 (campi 32..92); 23 u32 (HERO_EXTRA); u32 stato (0);
+    u32 confrontato col campo 6 (modello); poi 0x2c8e5c: 72 u32 di statistiche;
+    zaino (0x2c9e04): 8 u32 + u32 numero oggetti; u32 numero quest; u32; 8 u8."""
+    f = hero_fields(c)
+    x, y, z = c.get("pos", (0.0, 0.0, 0.0))
+    o = c.get("facing", 0.0)
+    d = struct.pack("<IQ6fI", c.get("map", 1), 0, x, y, z, math.sin(o), 0.0, -math.cos(o), 0)
+    d += struct.pack("<31I", *f[1:32])
+    d += bytes(3) + struct.pack("<II", 0, 0)
+    d += pstr(c["name"]) + pstr(c["name"]) + struct.pack("<I", 0)
+    d += struct.pack("<61I", *f[32:93])
+    d += struct.pack("<23I", *(f[i] for i in HERO_EXTRA))
+    d += struct.pack("<II", 0, f[6])
+    d += bytes(72 * 4)
+    d += struct.pack("<8I", 12, 0, 12, 0, 0, 0, 0, 0) + struct.pack("<I", 0)
+    d += struct.pack("<II", 0, 0) + bytes(8)
+    return d
+
+
 @handler(0x18)  # u16 (0x17): versione del protocollo? arriva subito prima del login, nessuna risposta
 def on_hello(s, p):
     pass
@@ -221,6 +263,34 @@ def on_create(s, p):
     c = characters.create(s.uid, name, kind=kind, sex=sex, race=race, looks=looks)
     log(f"GS creato personaggio {name!r} id={c['id']}")
     s.send(0x48, struct.pack("<I", CREATE_OK))
+
+
+@handler(0x43)  # PLAY: u64 id del personaggio scelto
+def on_char_login(s, p):
+    cid = Reader(p).u64() & 0xffffffff
+    c = next((c for c in characters.of_account(s.uid) if c["id"] == cid), None)
+    if c is None:
+        log(f"GS login personaggio: {cid} non trovato")
+        s.send(0x44, struct.pack("<I", 0x4002))
+        return
+    s.hero = c
+    m, (x, y, z) = c.get("map", 1), c.get("pos", (0.0, 0.0, 0.0))
+    log(f"GS login personaggio {c['name']!r} id={cid} mappa={m} pos={x:.1f},{y:.1f},{z:.1f}")
+    # 0x44 (libGame 0x54cb68): u32 esito (0x4001 ok, 0x4008 coda), u64 id, u16 mappa, 3 float posizione,
+    # stringa (salvata nell'oggetto dell'eroe a +0x1f8: il nome)
+    s.send(0x44, struct.pack("<IQH3f", LOGIN_OK, guid(c), m, x, y, z) + pstr(c["name"]))
+    # 0x4d (libGame 0x54d818): carica la mappa: u64 id, u16 mappa, 3 float posizione
+    s.send(0x4d, struct.pack("<QH3f", guid(c), m, x, y, z))
+
+
+@handler(0x4e)  # mappa caricata: u16 mappa, u32, u32 (ora del client?)
+def on_load_map_finish(s, p):
+    c = getattr(s, "hero", None)
+    if c is None:
+        return
+    log(f"GS mappa caricata, invio l'eroe {c['name']!r}")
+    # 0x94 (libGame 0x5546d0): u64 id + dati dell'oggetto; per l'eroe il client usa l'oggetto creato con 0x44
+    s.send(0x94, struct.pack("<Q", guid(c)) + hero_data(c))
 
 
 TLS_CTX = None
