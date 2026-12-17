@@ -19,16 +19,20 @@ Pacchetti (libGame 4.2.5; tra parentesi il numero 1.3):
        bersaglio (0x33afc0): u32 0, u64 guid, 3f posizione
 """
 import asyncio
+import os
 import random
 import struct
 
 import characters
+import equipment
 from common import log
 
 SWING_S = 2.0       # cadenza dell'attacco automatico
 MELEE_RANGE = 4.0
 HIT_NORMAL, HIT_CRIT = 7, 5
 CORPSE_S, RESPAWN_S = 15, 20
+LOOT_TEST = os.environ.get("OAC_LOOT_TEST") == "1"
+TEST_DMG = float(os.environ.get("OAC_TEST_DMG", "1"))   # tests: damage multiplier of the hero
 
 
 def melee_hit(attacker, victim, dmg, crit=False):
@@ -96,7 +100,11 @@ class Combat:
 
     def damage(self):
         lvl = self.hero.get("level", 1)
-        return random.randint(4 + 2 * lvl, 7 + 3 * lvl)
+        lo, hi = 4 + 2 * lvl, 7 + 3 * lvl
+        w = equipment.weapon(self.hero)
+        if w:
+            lo, hi = lo + w[0], hi + w[1]
+        return random.randint(lo, hi)
 
     # ------------------------------------------------------------------ attacco automatico
     def start_auto(self, guid):
@@ -128,7 +136,7 @@ class Combat:
         self.task = None
 
     def hit(self, cr, dmg, crit=False):
-        dmg = min(dmg, cr.hp)
+        dmg = min(int(dmg * TEST_DMG), cr.hp)
         cr.hp -= dmg
         self.s.send(0x13e, melee_hit(self.hero_guid(), cr.guid, dmg, crit))
         self.s.send(0x93, status(cr))
@@ -141,15 +149,19 @@ class Combat:
         cr.dead = True
         if self.target == cr.guid:
             self.stop_auto()
-        asyncio.ensure_future(self.corpse(cr))
+        import loot
+        has_loot = loot.of(self.s).on_kill(cr, LOOT_TEST)
+        asyncio.ensure_future(self.corpse(cr, loot.CORPSE_LOOT_S if has_loot else CORPSE_S))
         self.give_xp(kill_xp(self.hero.get("level", 1), cr.level))
         import quests
         quests.on_kill(self.s, cr.entry, log)
 
-    async def corpse(self, cr):
-        """Il cadavere resta CORPSE_S secondi, poi sparisce; dopo RESPAWN_S il mostro ricompare."""
+    async def corpse(self, cr, stay=CORPSE_S):
+        """Il cadavere resta stay secondi, poi sparisce; dopo RESPAWN_S il mostro ricompare."""
         try:
-            await asyncio.sleep(CORPSE_S)
+            await asyncio.sleep(stay)
+            import loot
+            loot.of(self.s).forget(cr.guid)
             self.s.send(0x9d, struct.pack("<Q", cr.guid))
             self.s.creatures.pop(cr.guid, None)
             await asyncio.sleep(RESPAWN_S)
@@ -175,8 +187,21 @@ class Combat:
         log(f"GS esperienza +{amount}: livello {lvl}, {xp}/{xp_next(lvl)}" + (" - LIVELLO SUPERIORE" if up else ""))
 
     # ------------------------------------------------------------------ abilità
+    def nearest_enemy(self, rng=8.0):
+        best, bd = None, rng * rng
+        x, _, z = self.hero["pos"]
+        for cr in getattr(self.s, "creatures", {}).values():
+            if cr.friendly or cr.dead or cr.hp <= 0:
+                continue
+            d = (cr.pos[0] - x) ** 2 + (cr.pos[2] - z) ** 2
+            if d < bd:
+                best, bd = cr, d
+        return best
+
     def cast(self, spell, guid):
         cr = self.creature(guid or self.target)
+        if cr is None or cr.dead:
+            cr = self.nearest_enemy()     # no target: the nearest monster (as the client's auto target)
         tgt = target_struct(cr.guid, cr.pos) if cr else target_struct(self.hero_guid(), tuple(self.hero["pos"]))
         self.s.send(0x24b, struct.pack("<QIIf", self.hero_guid(), spell, 0, 0.0) + tgt + b"\0")
         if cr is not None and cr.hp > 0:

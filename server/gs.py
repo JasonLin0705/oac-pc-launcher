@@ -19,6 +19,8 @@ import world
 import combat
 import quests
 import items
+import loot
+import equipment
 from common import CERT, KEY, hexdump, log
 
 GS_PORT = 9001
@@ -183,6 +185,9 @@ def hero_fields(c):
     f[10] = f[11] = c.get("max_mp", 100)
     f[19], f[20], f[21], f[22] = fbits(6.0), fbits(0.0), fbits(6.0), fbits(0.0)
     f[combat.XP], f[combat.XP_NEXT] = c.get("xp", 0), combat.xp_next(f[3])
+    f[loot.MONEY] = c.get("money", 0)
+    for k, v in equipment.look_fields(c).items():
+        f[k] = v
     return f
 
 
@@ -190,12 +195,17 @@ def hero_fields(c):
 HERO_EXTRA = (38, 39, 40, 41, 42, 43, 44, 45, 46, 25, 26, 48, 27, 28, 50, 29, 30, 51, 52, 53, 54, 56, 55)
 
 
+# 0x2c8e5c: 72 u32 of stats and 3 lists (u32 n + n u32, empty here, near the end): 75 u32.
+# With only 72 the client took the bag size (12) as a list length and skipped the bag block.
+STATS_LEN = 75 * 4
+
+
 def hero_data(c):
     """Dati dell'eroe per 0x94 (creazione oggetto), letti da libGame 0x2c9b10:
     0x2f0a90 -> 0x2f0d20 -> 0x2c6cb0 posizione: u32 mappa, u64, 6 float (posizione, direzione), u32;
     31 u32 (campi 1..31; 19 e 20 float); u8, u8, u8, u32, u32 quanti + voci (0);
     stringa nome, stringa nome, u32; 61 u32 (campi 32..92); 23 u32 (HERO_EXTRA); u32 stato (0);
-    u32 confrontato col campo 6 (modello); poi 0x2c8e5c: 72 u32 di statistiche;
+    u32 confrontato col campo 6 (modello); poi 0x2c8e5c: STATS_LEN byte di statistiche (72 u32, piu' 3 liste u32 n + n u32);
     zaino (0x2c9e04): 8 u32 + u32 numero oggetti; u32 numero quest; u32; 8 u8."""
     f = hero_fields(c)
     x, y, z = c.get("pos", (0.0, 0.0, 0.0))
@@ -207,7 +217,7 @@ def hero_data(c):
     d += struct.pack("<61I", *f[32:93])
     d += struct.pack("<23I", *(f[i] for i in HERO_EXTRA))
     d += struct.pack("<II", 0, f[6])
-    d += bytes(72 * 4)
+    d += bytes(STATS_LEN)
     d += items.bag_block(c)
     d += quests.hero_block(c) + struct.pack("<I", 0) + bytes(8)
     return d
@@ -434,6 +444,10 @@ def on_select_target(s, p):
     """C->S 0x138: u64 guid della creatura toccata (bersaglio)."""
     s.target = struct.unpack_from("<Q", p)[0] if len(p) >= 8 else 0
     cr = getattr(s, "creatures", {}).get(s.target)
+    if cr is not None and cr.dead:
+        if s.target in loot.of(s).corpses:
+            loot.of(s).open(s.target)
+        return
     if cr is not None and cr.friendly:
         if getattr(s, "quests", None) is None:
             s.quests = quests.Quests(s)
@@ -502,3 +516,64 @@ def on_tutorial_step(s, p):
     c["tutorial"] = sorted(steps)
     characters.update(c["id"], tutorial=c["tutorial"])
     log(f"GS tutorial passo {step} {'fatto' if done else 'annullato'}")
+
+
+@handler(0x30d)
+def on_loot(s, p):
+    """C->S 0x30d: u64 corpse (tap on a sparkling corpse) -> loot window 0x304."""
+    if getattr(s, "hero", None) is None or len(p) < 8:
+        return
+    loot.of(s).open(struct.unpack_from("<Q", p)[0])
+
+
+@handler(0x301)
+def on_loot_item(s, p):
+    """C->S 0x301: u64 corpse, u32 position (0xffffffff = money / take all)."""
+    if getattr(s, "hero", None) is None or len(p) < 12:
+        return
+    corpse, idx = struct.unpack_from("<QI", p)
+    fight(s)
+    loot.of(s).take(corpse, idx)
+
+
+@handler(0x300)
+def on_loot_opened(s, p):
+    """C->S 0x300: u64 corpse, u8 1 - the client shows the loot window (no answer needed)."""
+
+
+def gear(s):
+    if getattr(s, "equipment", None) is None:
+        s.equipment = equipment.Equipment(s, lambda: on_gear_change(s))
+    return s.equipment
+
+
+def on_gear_change(s):
+    """New look (0x315) for the hero and the Character window."""
+    fight(s)
+    s.send(0x315, equipment.look_packet(s.hero_guid, hero_fields(s.hero), HERO_EXTRA))
+
+
+@handler(0x313)
+def on_item_swap(s, p):
+    """C->S 0x313: u32 position, u32 new position (drag and drop)."""
+    if getattr(s, "hero", None) is None or len(p) < 8:
+        return
+    gear(s).on_swap(*struct.unpack_from("<II", p))
+
+
+@handler(0x319)
+def on_item_equip(s, p):
+    """C->S 0x319: u32 position, u64 item, u8 1, u32 target position (-1 = any)."""
+    if getattr(s, "hero", None) is None or len(p) < 17:
+        return
+    src, item, flag, target = struct.unpack_from("<IQBI", p)
+    gear(s).on_equip(src, item, flag, target)
+
+
+@handler(0x323)
+def on_item_move(s, p):
+    """C->S 0x323: u32 position, u64 item, u32 new position, u32 first free bag cell."""
+    if getattr(s, "hero", None) is None or len(p) < 20:
+        return
+    src, item, dst, free = struct.unpack_from("<IQII", p)
+    gear(s).on_move(src, item, dst, free)

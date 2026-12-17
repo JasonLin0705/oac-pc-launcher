@@ -1,0 +1,171 @@
+"""Equipment for the 4.2.5 client: wearing / taking off items, the hero's look and the stats they give.
+
+Worn items stay in the hero's item list (c["bag"]) with a position 0..20; the bag starts at 21.
+
+Packets (libGame):
+  C->S 0x323 ITEM_MOVE    u32 position, u64 item, u32 new position, u32 first free bag cell
+                          (sent by 0x5937a8 from the bag and Character windows, 0x49b038 / 0x49b120)
+  S->C 0x312 ITEM_SET_SLOT u64 item, u32 old position, u32 new position (0x55a750 -> 0x2dda94):
+                          the client moves the item and swaps it with the one already there
+  S->C 0x315 HERO_LOOK    u64 unit, 23 u32 look fields (vfunc +0x350, same order as gs.HERO_EXTRA),
+                          then for the hero the stats (0x2c8e50, gs.STATS_LEN bytes); the model is rebuilt (vfunc +0x368)
+
+items.tbl: 1 class (2 weapon, 4 armour), 11 slot type, 13 classes allowed (bit 1 << class, 0 = all),
+15/16 required level, 27 number of stats + (type, value) pairs from 28, 48/49 damage, 54 armour,
+55 attack speed (ms).
+"""
+import struct
+
+import items
+from common import log
+
+EQUIP_SLOTS = range(0, items.BAG_FIRST)
+# items.tbl slot type (col 11) -> equipment positions it can go to (libGame 0x2dd858): 0 head,
+# 1 neck, 2 shoulders, 3 shirt, 4 chest, 5 legs, 6 feet, 7 hands, 8/9 rings, 10/11 trinkets,
+# 12 cloak, 13 main hand, 14 off hand, 15 ranged, 16..19 the four appearance slots
+SLOTS_OF_TYPE = {1: (0,), 2: (1,), 3: (2,), 4: (3,), 5: (4,), 6: (5,), 7: (6,), 8: (7,), 9: (8, 9),
+                 10: (10, 11), 11: (13, 14), 12: (14,), 13: (15,), 14: (12,), 15: (13,), 17: (4,),
+                 18: (13,), 19: (14,), 21: (15,), 23: (16,), 24: (17,), 25: (18,), 26: (19,)}
+ANY_BAG_SLOT = 0xffffffff
+
+# look fields of the hero (1.3 fields + 1): position -> field, filled with the item entry
+# (1.3: 0 head 37, 2 shoulders 38, 3 shirt 39, 4 chest 40, 5 legs 41, 6 feet 42, 7 hands 43,
+# 12 cloak 44, 13 main hand 45, 14 off hand 47, 15 ranged 49)
+VISIBLE_FIELDS = {0: 38, 2: 39, 3: 40, 4: 41, 5: 42, 6: 43, 7: 44, 12: 45, 13: 46, 14: 48, 15: 50}
+
+
+def row(it):
+    return items.ITEMS.get(it["entry"])
+
+
+def equipped(c):
+    return [it for it in items.bag(c) if it["slot"] in EQUIP_SLOTS]
+
+
+def at(c, slot):
+    return next((it for it in items.bag(c) if it["slot"] == slot), None)
+
+
+def required_level(r):
+    return max(r[15], r[16])
+
+
+def slot_for(c, it):
+    """Where an item goes when equipped from the bag: the first free position it fits, else the
+    first one (swapping the item there)."""
+    r = row(it)
+    slots = SLOTS_OF_TYPE.get(r[items.C_SLOT], ()) if r else ()
+    return next((p for p in slots if at(c, p) is None), slots[0] if slots else None)
+
+
+def why_not(c, it, slot):
+    """Why the item cannot be worn there (None = it can)."""
+    r = row(it)
+    if r is None or r[items.C_CLASS] not in (2, 4):
+        return "not equipment"
+    if slot not in SLOTS_OF_TYPE.get(r[items.C_SLOT], ()):
+        return f"does not go in position {slot}"
+    if r[13] and not r[13] & (1 << c.get("kind", 1)):
+        return "wrong class"
+    if required_level(r) > c.get("level", 1):
+        return f"needs level {required_level(r)}"
+    return None
+
+
+def look_fields(c):
+    f = {k: 0 for k in VISIBLE_FIELDS.values()}
+    for it in equipped(c):
+        if it["slot"] in VISIBLE_FIELDS:
+            f[VISIBLE_FIELDS[it["slot"]]] = it["entry"]
+    return f
+
+
+def look_packet(guid, fields, hero_extra):
+    """S->C 0x315: u64 unit, 23 u32 (hero fields in the order of gs.HERO_EXTRA), stats (75 u32)."""
+    return (struct.pack("<Q", guid) + b"".join(struct.pack("<I", fields[k]) for k in hero_extra)
+            + bytes(75 * 4))
+
+
+def weapon(c):
+    """(min, max, ms) of the main-hand weapon, None without one."""
+    for it in equipped(c):
+        r = row(it)
+        if r is not None and r[items.C_CLASS] == 2 and r[48]:
+            return int(r[48]), int(r[49]), int(r[55]) or 2000
+    return None
+
+
+def armor(c):
+    return sum(int(row(it)[54]) for it in equipped(c) if row(it) is not None)
+
+
+class Equipment:
+    """C->S 0x319 (0x592714, from the item tip's Equip button 0x40fbc0): u32 position, u64 item,
+    u8 1, u32 target (-1 = where it fits). C->S 0x323 for moves by hand (see on_move)."""
+
+    def __init__(self, s, on_change):
+        self.s, self.on_change = s, on_change
+
+    @property
+    def hero(self):
+        return self.s.hero
+
+    def set_slot(self, it, slot):
+        self.s.send(0x312, struct.pack("<QII", items.guid(it), it["slot"], slot))
+        it["slot"] = slot
+
+    def on_equip(self, src, item_id, flag, target):
+        c = self.hero
+        it = next((x for x in items.bag(c) if items.guid(x) == item_id), None)
+        if it is None:
+            log(f"GS equip: item {item_id:#x} not found")
+            return
+        if src in EQUIP_SLOTS:          # worn: take it off
+            dst = items.free_slot(c)
+        else:
+            dst = target if target in EQUIP_SLOTS else slot_for(c, it)
+        if dst is None:
+            log(f"GS equip {items.name(it['entry'])}: no position")
+            return
+        self.on_move(src, item_id, dst, ANY_BAG_SLOT)
+
+    def on_swap(self, src, dst):
+        """C->S 0x313 (0x592164, drag in the Bag / Character windows): u32 position, u32 new position."""
+        it = at(self.hero, src)
+        if it is None:
+            log(f"GS move: nothing at {src}")
+            return
+        self.on_move(src, items.guid(it), dst, ANY_BAG_SLOT)
+
+    def on_move(self, src, item_id, dst, free):
+        c = self.hero
+        it = next((x for x in items.bag(c) if items.guid(x) == item_id), None)
+        if it is None or it["slot"] != src:
+            log(f"GS move: item {item_id:#x} not at {src}")
+            return
+        if dst == ANY_BAG_SLOT:
+            dst = free if free != ANY_BAG_SLOT else items.free_slot(c)
+            if dst is None or dst == ANY_BAG_SLOT:
+                log(f"GS take off {items.name(it['entry'])}: bag full")
+                return
+        if dst in EQUIP_SLOTS:
+            err = why_not(c, it, dst)
+            if err:
+                log(f"GS equip {items.name(it['entry'])}: {err}")
+                return
+        elif dst not in items.bag_range(c):
+            log(f"GS move {items.name(it['entry'])}: bad position {dst}")
+            return
+        other = at(c, dst)
+        if other is not None and src in EQUIP_SLOTS and why_not(c, other, src):
+            log(f"GS move: {items.name(other['entry'])} cannot go to {src}")
+            return
+        self.s.send(0x312, struct.pack("<QII", items.guid(it), src, dst))
+        it["slot"] = dst
+        if other is not None:
+            other["slot"] = src            # the client swaps them by itself
+        log(f"GS item {items.name(it['entry'])}: {src} -> {dst}"
+            + (f", {items.name(other['entry'])} -> {src}" if other else ""))
+        items.save(c)
+        if src in EQUIP_SLOTS or dst in EQUIP_SLOTS:
+            self.on_change()

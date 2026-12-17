@@ -33,8 +33,11 @@ static void install_hooks(LoadedModule& m, u64 area) {
     for (const char* p = getenv("OAC_HOOK"); p && *p;) {
         char* end; u64 off = strtoull(p, &end, 0);
         if (end == p) break;
-        int sreg = -1;                          // "off/sN": xN points to a C string, print it
-        if (*end == '/' && end[1] == 's') { sreg = (int)strtol(end + 2, &end, 10); }
+        int sreg = -1, rreg = -1;               // "off/sN": xN points to a C string, print it
+        while (*end == '/' && (end[1] == 's' || end[1] == 'r')) {   // "off/rN": print xN too
+            int& r = end[1] == 's' ? sreg : rreg;
+            r = (int)strtol(end + 2, &end, 10);
+        }
         p = *end ? end + 1 : end;
         u32* at = reinterpret_cast<u32*>(m.base + off);
         u32 ins = *at;
@@ -42,11 +45,12 @@ static void install_hooks(LoadedModule& m, u64 area) {
                      (ins & 0xff000010u) == 0x54000000u || (ins & 0x7e000000u) == 0x34000000u ||
                      (ins & 0x7e000000u) == 0x36000000u || (ins & 0x3b000000u) == 0x18000000u;
         if (pcrel) { logf("[hook] lib+%llx: PC-relative instruction %08x, not hooked", (unsigned long long)off, ins); continue; }
-        u64 stub = hle_make_stub("hook", [off, sreg, base = (u64)m.base](JitCtx& c) {
+        u64 stub = hle_make_stub("hook", [off, sreg, rreg, base = (u64)m.base](JitCtx& c) {
             const char* str = sreg >= 0 && c.x(sreg) ? (const char*)c.x(sreg) : "";
-            logf("[hook] lib+%llx x0=%llx x1=%llx x2=%llx x3=%llx lr=lib+%llx %.80s", (unsigned long long)off,
+            logf("[hook] lib+%llx x0=%llx x1=%llx x2=%llx x3=%llx lr=lib+%llx x%d=%llx %.80s", (unsigned long long)off,
                  (unsigned long long)c.x(0), (unsigned long long)c.x(1), (unsigned long long)c.x(2), (unsigned long long)c.x(3),
-                 (unsigned long long)(c.x(30) - base), str);
+                 (unsigned long long)(c.x(30) - base), rreg >= 0 ? rreg : 0,
+                 (unsigned long long)(rreg >= 0 ? c.x(rreg) : 0), str);
         });
         tramp[0] = *reinterpret_cast<u32*>(stub);          // SVC #n of the stub
         tramp[1] = ins;
