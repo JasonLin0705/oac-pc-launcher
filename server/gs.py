@@ -429,3 +429,17 @@ def on_select_target(s, p):
     """C->S 0x138: u64 guid della creatura toccata (bersaglio)."""
     s.target = struct.unpack_from("<Q", p)[0] if len(p) >= 8 else 0
     log(f"GS bersaglio {s.target:#x}")
+
+
+@handler(0x50c)
+def on_tutorial_step(s, p):
+    """C->S 0x50c (0x59afe0): u32 passo del tutorial, u8 fatto. Lo salvo per il prossimo accesso."""
+    c = getattr(s, "hero", None)
+    if c is None or len(p) < 5:
+        return
+    step, done = struct.unpack_from("<IB", p)
+    steps = set(c.get("tutorial", []))
+    steps.add(step) if done else steps.discard(step)
+    c["tutorial"] = sorted(steps)
+    characters.update(c["id"], tutorial=c["tutorial"])
+    log(f"GS tutorial passo {step} {'fatto' if done else 'annullato'}")

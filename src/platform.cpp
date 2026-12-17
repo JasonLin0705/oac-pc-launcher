@@ -1,6 +1,10 @@
 // SDL2 window / GLES2 context / input, and the Android lifecycle sequence
 // that the Java side normally drives.
 #include "platform.h"
+#include <atomic>
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
 #include "hle.h"
 #include "jni.h"
 #include <SDL.h>
@@ -97,7 +101,7 @@ int platform_run(LoadedModule& game) {
         desktop = true;
     }
     gles_set_desktop(desktop);
-    SDL_GL_SetSwapInterval(1);
+    SDL_GL_SetSwapInterval(getenv("OAC_NO_VSYNC") ? 0 : 1);   // test in background: no vsync wait
     auto glGetString_ = (const char* (*)(unsigned))SDL_GL_GetProcAddress("glGetString");
     logf("GL: %s | %s | %s", glGetString_(0x1F00), glGetString_(0x1F01), glGetString_(0x1F02));
 
@@ -197,6 +201,48 @@ int platform_run(LoadedModule& game) {
                 }
                 if (frame == f + len) jni_call_native(N("MainActivity", "nativeTouchReleased"), activity, {(u64)x2, (u64)y2, 0});
                 while (*p == ';' || *p == ' ') p++;
+            }
+        }
+        // OAC_PEEK="frame:off>off>...,len;..." logs guest memory (debug): the first offset is relative to
+        // the game library, each further ">off" dereferences the pointer so far and adds off.
+        if (const char* pk = getenv("OAC_PEEK")) {
+            for (const char* p = pk; *p;) {
+                unsigned long long f; int n = 0;
+                if (sscanf(p, "%llu:%n", &f, &n) != 1 || !n) break;
+                p += n;
+                const char* end = strchr(p, ';');
+                std::string spec(p, end ? end : p + strlen(p));
+                p = end ? end + 1 : p + strlen(p);
+                if (f != frame) continue;
+                size_t comma = spec.find(','); size_t len = comma == std::string::npos ? 16 : strtoul(spec.c_str() + comma + 1, nullptr, 0);
+                std::string path = spec.substr(0, comma);
+                u64 a = 0; bool first = true, bad = false; size_t i = 0;
+                while (i <= path.size()) {
+                    size_t j = path.find('>', i); if (j == std::string::npos) j = path.size();
+                    u64 off = strtoull(path.substr(i, j - i).c_str(), nullptr, 0);
+                    if (first) { a = (u64)game.base + off; first = false; }
+                    else { u64 q = a ? *(u64*)a : 0; if (!q) { bad = true; break; } a = q + off; }
+                    i = j + 1;
+                }
+                if (bad || !a) { logf("[peek] %s -> null", spec.c_str()); continue; }
+                if (comma != std::string::npos && spec[comma + 1] == 'w') {   // "path,w": watch writes (debug)
+                    extern std::atomic<u64> g_watch_addr;
+                    g_watch_addr = a;
+#ifndef _WIN32
+                    mprotect((void*)(a & ~0xfffull), 0x1000, PROT_READ);
+#endif
+                    logf("[watch] %s @%llx", spec.c_str(), (unsigned long long)a);
+                    continue;
+                }
+                if (comma != std::string::npos && spec[comma + 1] == '=') {   // "path,=0102" writes bytes (debug)
+                    std::string hx = spec.substr(comma + 2);
+                    for (size_t k = 0; k + 1 < hx.size(); k += 2) ((u8*)a)[k / 2] = (u8)strtoul(hx.substr(k, 2).c_str(), nullptr, 16);
+                    logf("[poke] %s @%llx", spec.c_str(), (unsigned long long)a);
+                    continue;
+                }
+                std::string hex; char b[4];
+                for (size_t k = 0; k < len; k++) { snprintf(b, sizeof b, "%02x ", ((u8*)a)[k]); hex += b; }
+                logf("[peek] %s @%llx: %s", spec.c_str(), (unsigned long long)a, hex.c_str());
             }
         }
         // OAC_KEYS="frame:text;..." types text into the open text field and presses Enter (scripted tests)

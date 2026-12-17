@@ -80,10 +80,39 @@ static constexpr size_t kMaxProcs = 256;
 
 static thread_local u32 g_last_svc = 0;
 int g_trace_tid = 0;
+// Debug write watch (OAC_PEEK "path,w"): the page is made read-only, so dynarmic recompiles the guest
+// stores to it as callbacks; a store that changes the watched byte halts the block and logs where.
+std::atomic<u64> g_watch_addr{0};
+static thread_local bool tl_watch_hit = false;
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
+static void watch_store(u64 a, const void* v, size_t n) {
+    u64 w = g_watch_addr.load();
+    u64 pg = w & ~0xfffull;
+    if (w && a < pg + 0x1000 && a + n > pg) {
+#ifndef _WIN32
+        mprotect((void*)pg, 0x1000, PROT_READ | PROT_WRITE);
+        u8 before = *(u8*)w;
+        memcpy((void*)a, v, n);
+        u8 after = *(u8*)w;
+        mprotect((void*)pg, 0x1000, PROT_READ);
+        if (w >= a && w < a + n && before != after) {
+            logf("[watch-w] %llx: %02x -> %02x", (unsigned long long)w, before, after);
+            tl_watch_hit = true;
+        }
+        return;
+#endif
+    }
+    memcpy((void*)a, v, n);
+}
 struct Callbacks final : public A64::UserCallbacks {
     JitCtx* ctx = nullptr;
     template <class T> static T rd(u64 a) { T v; memcpy(&v, reinterpret_cast<void*>(a), sizeof(T)); return v; }
-    template <class T> static void wr(u64 a, T v) { memcpy(reinterpret_cast<void*>(a), &v, sizeof(T)); }
+    template <class T> void wr(u64 a, T v) {
+        watch_store(a, &v, sizeof(T));
+        if (tl_watch_hit) { tl_watch_hit = false; ctx->jit->HaltExecution(HaltReason::UserDefined3); }
+    }
     std::optional<u32> MemoryReadCode(u64 a) override { return rd<u32>(a); }
     u8 MemoryRead8(u64 a) override { return rd<u8>(a); }
     u16 MemoryRead16(u64 a) override { return rd<u16>(a); }
@@ -302,6 +331,12 @@ u64 call_guest(u64 fn, std::initializer_list<u64> ints, std::initializer_list<do
         c.jit->ClearHalt(hr);
         if (Has(hr, HaltReason::UserDefined1)) break;
         if (Has(hr, HaltReason::UserDefined2)) break;  // thread exit
+        if (Has(hr, HaltReason::UserDefined3)) {        // debug write watch: where the store was
+            u64 base = g_modules.empty() ? 0 : (u64)g_modules[0]->base;
+            std::string st; u64 fp = c.x(29);
+            for (int k = 0; k < 8 && fp; k++) { char b[32]; snprintf(b, sizeof b, " %llx", (unsigned long long)(*(u64*)(fp + 8) - base)); st += b; fp = *(u64*)fp; }
+            logf("[watch-w] pc=lib+%llx lr=lib+%llx frames:%s", (unsigned long long)(c.pc() - base), (unsigned long long)(c.x(30) - base), st.c_str());
+        }
         if (Has(hr, HaltReason::MemoryAbort)) fatal("memory abort pc=%llx", (unsigned long long)c.pc());
     }
     t->depth--;
