@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds stripped release binaries for both targets and assembles ready-to-run folders + archives in dist/
-#   dist/OaC-PC-linux-x64/      oac + gamedata/
-#   dist/OaC-PC-windows-x64/    oac.exe + SDL2.dll + gamedata/
+#   dist/OaC-PC-linux-x64/      oac + gamedata/ + server/ (needs python3 on the system)
+#   dist/OaC-PC-windows-x64/    oac.exe + SDL2.dll + gamedata/ + server/ (with an embeddable Python)
+# The launcher starts server/ by itself: the game works standalone, without Gameloft's servers.
 # The game files (APK + OBB) are NOT included: the user drops their own into gamedata/.
 set -e
 ROOT=$(cd "$(dirname "$0")" && pwd)
@@ -30,6 +31,12 @@ for d in "$DIST/OaC-PC-linux-x64" "$DIST/OaC-PC-windows-x64"; do
     cp "$ROOT/dist-files/hosts.txt.example" "$ROOT/dist-files/METTI-QUI-APK-E-OBB.txt" "$d/gamedata/"
 done
 cp "$ROOT/dist-files/oac.desktop" "$DIST/OaC-PC-linux-x64/"
+# bundled private server: only the files it runs (no accounts, logs or certificates: made at first start)
+for d in "$DIST/OaC-PC-linux-x64" "$DIST/OaC-PC-windows-x64"; do
+    mkdir -p "$d/server"
+    cp "$ROOT"/server/*.py "$ROOT/server/README.md" "$ROOT/server/hosts.txt.example" "$d/server/"
+done
+cp -r "$DEPS/python-embed-win64" "$DIST/OaC-PC-windows-x64/server/python"
 
 cd "$DIST"
 rm -f "OaC-PC-linux-x64-$VER.tar.gz" "OaC-PC-windows-x64-$VER.zip"

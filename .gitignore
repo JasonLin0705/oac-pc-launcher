@@ -46,3 +46,9 @@ __pycache__/
 .idea/
 *.swp
 *~
+
+# --- private server: runtime data (accounts, tokens, logs), CA private key
+server/data/
+server/logs/
+server/**/certs/
+server/python/

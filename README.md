@@ -1,11 +1,14 @@
 # Order & Chaos Online 4.2.5 — PC launcher (Linux / Windows)
 
 A launcher that runs the **original Android client** of Order & Chaos Online 4.2.5
-(`libGame.so`, ARM64) on a PC, without an Android emulator:
+(`libGame.so`, ARM64) on a PC, without an Android emulator, together with a **private
+server** that replaces Gameloft's dead backend, so the game works standalone:
 
 - ARM64 code is translated to x86-64 at run time with [dynarmic](https://github.com/azahar-emu/dynarmic);
 - the parts of Android the game uses (bionic libc, pthreads, OpenGL ES 2, OpenSL ES audio,
-  JNI and the Java classes it calls) are reimplemented on top of [SDL2](https://libsdl.org).
+  JNI and the Java classes it calls) are reimplemented on top of [SDL2](https://libsdl.org);
+- `server/` (Python, standard library only) answers the game's online services; the launcher
+  starts it by itself and points the game at it.
 
 **This repository contains only source code and build scripts.** It contains no game
 files: no APK, no OBB, no `libGame.so`, no textures, fonts or other assets. You need your
@@ -44,14 +47,25 @@ Useful options: `BUILD_TYPE=Release ./build.sh`, `./build-win.sh -DOAC_CONSOLE=O
 On first start the launcher extracts `libGame.so` and the fonts from your APK into
 `gamedata/`. Saves and settings also live in `gamedata/` (`data/`, `sdcard/`, `prefs.txt`).
 
-Controls: the mouse acts as a finger (click = tap, drag = swipe).
+Controls: the mouse acts as a finger (click = tap, drag = swipe); the keyboard types into
+the game's text fields (Enter confirms).
 
 ### Server
 
-Gameloft's official servers no longer accept this client version, so the game stops at
-*"No Internet connection"*. To use a private server, copy `dist-files/hosts.txt.example`
-to `gamedata/hosts.txt` and point the Gameloft host names at your server; the launcher
-redirects those names when the game resolves them.
+Gameloft's official servers no longer accept this client version. The launcher therefore
+starts the bundled server (`server/server.py`, next to the executable; in a development
+build the repository's `server/`) and redirects every `*.gameloft.com` name to it, on
+127.0.0.1 ports 8443/8080. It needs Python 3: on Linux `python3` from the system, on Windows
+the embeddable Python that `package.sh` puts in `server/python/` (or an installed `py`/`python`).
+The server stops when the game closes.
+
+Accounts are created on first login: type any name and password on the login screen and
+press *Login*. They are stored in `server/data/accounts.json` (passwords only as salted
+hashes); the TLS certificate is generated at first start in `server/certs/` (the client does
+not check it). See [server/README.md](server/README.md) for the protocol notes.
+
+To use another server instead, put a `gamedata/hosts.txt` (see `dist-files/hosts.txt.example`)
+or set `OAC_NO_SERVER=1`.
 
 ### Debug environment variables
 
@@ -61,6 +75,9 @@ redirects those names when the game resolves them.
 | `OAC_DESKTOP_GL=1` | force desktop OpenGL instead of OpenGL ES |
 | `OAC_NETLOG=1` | log network connections |
 | `OAC_NETTRACE=1` | trace DNS resolution |
+| `OAC_NO_SERVER=1` | do not start the bundled server |
+| `OAC_TAPS` / `OAC_KEYS` | scripted taps (`frame:x,y;...`) and typing (`frame:text;...`) for tests |
+| `OAC_FDLOG=1` | log `socket()`/`close()` |
 | `OAC_JAVALOG=1` | log every call from native code into the emulated Java side |
 | `OAC_SHOT_EVERY=N` | dump every N-th frame as `.rgba` (convert with `tools/rgba2png.py`) |
 
@@ -72,6 +89,7 @@ redirects those names when the game resolves them.
 | `gen/` | JNI header and generated JNI function tables |
 | `scripts/` | dependency download and dynarmic build |
 | `external/dynarmic` | git submodule |
+| `server/` | private server for the 4.2.5 client (`legacy13/`: the author's server for the 1.3 client, kept as reference for the lobby and game protocol) |
 | `dist-files/` | text files shipped next to the executable (readme, hosts example) |
 | `tools/` | small analysis helpers (disassembly, cross-references) that work on your own `libGame.so` |
 

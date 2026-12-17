@@ -194,12 +194,21 @@ static std::vector<std::pair<std::string, std::string>> g_host_map;
 static std::vector<std::pair<u16, u16>> g_port_map;
 static std::vector<u32> g_redirect_ips;  // network order
 static std::vector<std::pair<u32, u32>> g_fake_ips;  // (address shown to the game, real address)
+std::string g_default_hosts;   // used when gamedata/hosts.txt is missing (set when the bundled server runs)
 static void load_hosts() {
     static std::once_flag once;
     std::call_once(once, [] {
-        FILE* f = fopen((g_root_dir + "/hosts.txt").c_str(), "r"); if (!f) return;
-        char a[256], b[256], line[600];
-        while (fgets(line, sizeof line, f)) {
+        std::string text, src = "hosts.txt";
+        if (FILE* f = fopen((g_root_dir + "/hosts.txt").c_str(), "r")) {
+            char buf[4096]; size_t n; while ((n = fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n); fclose(f);
+        } else if (!g_default_hosts.empty()) { text = g_default_hosts; src = "built-in hosts (local server)"; }
+        else return;
+        char a[256], b[256];
+        size_t pos = 0;
+        while (pos < text.size()) {
+            size_t e = text.find('\n', pos); if (e == std::string::npos) e = text.size();
+            std::string ln = text.substr(pos, e - pos); pos = e + 1;
+            const char* line = ln.c_str();
             if (line[0] == '#' || sscanf(line, "%255s %255s", a, b) != 2) continue;
             unsigned pf, pt;
             if (!strcmp(a, "port")) { if (sscanf(line, "port %u %u", &pf, &pt) == 2) g_port_map.emplace_back((u16)pf, (u16)pt); continue; }
@@ -219,7 +228,7 @@ static void load_hosts() {
             }
             g_host_map.emplace_back(a, b);
         }
-        fclose(f); logf("hosts.txt: %zu redirects, %zu port remaps", g_host_map.size(), g_port_map.size());
+        logf("%s: %zu redirects, %zu port remaps", src.c_str(), g_host_map.size(), g_port_map.size());
     });
 }
 // rewrites the address/port (network order) a connect() really goes to

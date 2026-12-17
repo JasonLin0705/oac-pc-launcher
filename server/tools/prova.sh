@@ -1,0 +1,18 @@
+#!/bin/sh
+# Avvia server + client per N secondi e lascia i log in $OUT (prova automatica).
+#   tools/prova.sh [secondi] [cartella-log]
+SEC=${1:-70}; OUT=${2:-/tmp/oac-prova}
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$OUT"
+pkill -f "python3 server.py" 2>/dev/null; sleep 0.5
+(cd "$HERE" && exec python3 server.py > "$OUT/srv.out" 2>&1) &
+SRV=$!
+sleep 1
+# memoria del gioco ogni 5 s
+( while sleep 5; do p=$(pgrep -x oac) && echo "$(date +%T) RSS $(($(awk '/VmRSS/{print $2}' /proc/$p/status)/1024)) MB swap $(($(awk '/VmSwap/{print $2}' /proc/$p/status)/1024)) MB"; done ) > "$OUT/memlog.txt" 2>/dev/null &
+MON=$!
+# Nessun limite di RAM (MEM=1800M per rimetterlo)
+cd "$HERE/../build/linux" && ${SHOT:+env OAC_SHOT_EVERY=$SHOT} env OAC_NETLOG=1 OAC_VERBOSE=1 ${MEM:+systemd-run --user --scope --quiet -p MemoryMax=$MEM} /usr/bin/time -o "$OUT/mem.txt" -f "picco RAM %M KB" timeout "$SEC" ./oac > "$OUT/client.log" 2>&1
+grep -a "frame [0-9]" "$OUT/client.log" | tail -1
+kill $SRV $MON 2>/dev/null; tail -1 "$OUT/memlog.txt"
+echo fatto

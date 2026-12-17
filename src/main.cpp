@@ -1,3 +1,4 @@
+#include "local_server.h"
 #include "cpu.h"
 #include "elf_loader.h"
 #include "hle.h"
@@ -90,6 +91,9 @@ int main(int argc, char** argv) {
     g_apk_path = apk;
     logf("OaC PC launcher: root=%s lib=%s obb=%s", root.c_str(), lib.c_str(), obb.c_str());
 
+    local_server_start(exe_dir, root);
+    std::atexit(local_server_stop);
+
     install_crash_handler();
     { extern int g_trace_tid; if (getenv("OAC_TRACE_TID")) g_trace_tid = atoi(getenv("OAC_TRACE_TID")); }
     cpu_init();
@@ -108,5 +112,7 @@ int main(int argc, char** argv) {
     logf("initializers done");
 
     if (getenv("OAC_WATCH")) cpu_start_watchdog(atoi(getenv("OAC_WATCH")));
-    return platform_run(g_game);
+    int rc = platform_run(g_game);
+    local_server_stop();
+    return rc;
 }

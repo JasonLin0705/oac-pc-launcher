@@ -15,6 +15,7 @@ NINJA_VER=1.13.2
 BOOST_VER=1.93.0
 SDL2_VER=2.32.10
 MINIZ_VER=3.0.2
+PYTHON_EMBED_VER=3.14.11
 
 fetch() { # url file sha256
     f="$DL/$2"
@@ -85,6 +86,13 @@ if [ ! -f "$DEPS/miniz/miniz.c" ]; then
     fetch https://github.com/richgel999/miniz/releases/download/$MINIZ_VER/miniz-$MINIZ_VER.zip miniz-$MINIZ_VER.zip \
         ada38db0b703a56d3dd6d57bf84a9c5d664921d870d8fea4db153979fb5332c5
     python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$DL/miniz-$MINIZ_VER.zip" "$DEPS/miniz"
+fi
+
+# --- embeddable Python for Windows (runs the bundled server/ in the Windows package; not used to build)
+if [ ! -f "$DEPS/python-embed-win64/python.exe" ]; then
+    fetch https://www.python.org/ftp/python/$PYTHON_EMBED_VER/python-$PYTHON_EMBED_VER-embed-amd64.zip python-$PYTHON_EMBED_VER-embed-amd64.zip \
+        52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964
+    python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$DL/python-$PYTHON_EMBED_VER-embed-amd64.zip" "$DEPS/python-embed-win64"
 fi
 
 # --- dynarmic (git submodule, ARM64 -> x86-64 JIT)
