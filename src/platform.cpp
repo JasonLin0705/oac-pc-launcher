@@ -136,6 +136,16 @@ int platform_run(LoadedModule& game) {
                 jni_call_native(N("MainActivity", "nativeTouchReleased"), activity, {(u64)tx, (u64)ty, 0});
             }
         }
+        // OAC_TAPS="frame:x,y;frame:x,y;..." taps at given frames (scripted tests)
+        if (const char* taps = getenv("OAC_TAPS")) {
+            for (const char* p = taps; *p;) {
+                unsigned long long f; int tx, ty, n = 0;
+                if (sscanf(p, "%llu:%d,%d%n", &f, &tx, &ty, &n) != 3) break;
+                if (frame == f) { logf("tap at frame %llu (%d,%d)", f, tx, ty); jni_call_native(N("MainActivity", "nativeTouchPressed"), activity, {(u64)tx, (u64)ty, 0}); }
+                if (frame == f + 5) jni_call_native(N("MainActivity", "nativeTouchReleased"), activity, {(u64)tx, (u64)ty, 0});
+                p += n; while (*p == ';' || *p == ' ') p++;
+            }
+        }
         if (frame == 60) jni_call_native(N("PackageUtils_JNIBridge", "SetConnectionType"), cls_bridge, {1});
         auto t0 = std::chrono::steady_clock::now();
         glClear_(0x4000);

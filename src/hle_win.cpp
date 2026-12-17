@@ -344,6 +344,7 @@ static bool netlog() { static bool v = getenv("OAC_NETLOG") != nullptr; return v
 static int w_connect(int fd, const void* a, u32 l) {
     SOCKET s = sock_of(fd); if (s == INVALID_SOCKET) return fail(L_ENOTSOCK);
     SockBuf b = addr_in(a, l);
+    if (b.ss.ss_family == AF_INET) { extern void hle_connect_redirect(u32*, u16*); auto* si = (sockaddr_in*)&b.ss; u32 ip = si->sin_addr.s_addr; u16 pt = si->sin_port; hle_connect_redirect(&ip, &pt); si->sin_addr.s_addr = ip; si->sin_port = pt; }
     int r = connect(s, (sockaddr*)&b.ss, b.len);
     int err = r ? WSAGetLastError() : 0;
     if (netlog() && b.ss.ss_family == AF_INET) { auto* si = (sockaddr_in*)&b.ss; logf("connect(%d, %s:%d) -> %d wsa %d", fd, inet_ntoa(si->sin_addr), ntohs(si->sin_port), r, err); }

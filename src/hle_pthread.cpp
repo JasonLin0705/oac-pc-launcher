@@ -71,6 +71,8 @@ static void hle_pthread_create(JitCtx& c) {
         vlogf("guest thread %d starts fn=%llx", t->id, (unsigned long long)fn);
         u64 r = call_guest(fn, {arg});
         rec->ret = t->exit_requested ? t->retval : r;
+        rec->gt = nullptr;
+        cpu_thread_exit();
         rec->finished = true;
     });
     if (rec->detached) rec->th.detach();

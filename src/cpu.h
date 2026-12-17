@@ -45,6 +45,7 @@ struct GuestThread {
 };
 void cpu_start_watchdog(int seconds);
 
+void cpu_thread_exit();                   // call at the end of a guest thread's host thread
 GuestThread* cur_thread();                 // lazily creates for host threads
 JitCtx& cur_jit();                         // jit currently executing on this thread
 

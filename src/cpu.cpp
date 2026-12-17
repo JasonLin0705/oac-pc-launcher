@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "cpu.h"
 #include "mem.h"
 #include <dynarmic/interface/A64/a64.h>
@@ -246,6 +247,30 @@ GuestThread* cur_thread() {
         g_threads.push_back(t);
     }
     return tl_thread;
+}
+// Frees everything a finished guest thread owns (its JITs with their code caches, processor id,
+// stack, TLS). Without this every short-lived network thread leaked ~100 MB of address space and
+// tens of MB of RAM, and after 256 threads the processor ids ran out.
+void cpu_thread_exit() {
+    GuestThread* t = tl_thread;
+    if (!t || t->depth != 0) return;
+    {
+        std::lock_guard<std::mutex> lk(g_threads_m);
+        g_threads.erase(std::remove(g_threads.begin(), g_threads.end(), t), g_threads.end());
+    }
+    for (auto& c : t->jits) {
+        auto* im = static_cast<JitImpl*>(c->impl);
+        size_t id = im->proc_id;
+        if (g_monitor) g_monitor->ClearProcessor(id);
+        delete im;
+        std::lock_guard<std::mutex> lk(g_proc_mtx);
+        g_proc_used[id] = false;
+    }
+    t->jits.clear();
+    mem_free(t->stack, t->stack_size);
+    mem_free(t->tls, 4096);
+    tl_thread = nullptr;
+    delete t;
 }
 JitCtx& cur_jit() {
     GuestThread* t = cur_thread();

@@ -188,14 +188,51 @@ static int my_closedir(GDir* d) { delete d; return 0; }
 // gamedata/hosts.txt: "<hostname-or-*suffix> <ip-or-hostname>" per line, redirects the game's servers
 const char* hle_host_redirect(const char* n);
 static const char* host_redirect(const char* n) { return hle_host_redirect(n); }
-const char* hle_host_redirect(const char* n) {
-    static std::vector<std::pair<std::string, std::string>> map; static std::once_flag once;
+//   "port <from> <to>" lines remap the port of connections to a redirect target (e.g. 443 -> 8443,
+//   so the private server needs no root to listen)
+static std::vector<std::pair<std::string, std::string>> g_host_map;
+static std::vector<std::pair<u16, u16>> g_port_map;
+static std::vector<u32> g_redirect_ips;  // network order
+static std::vector<std::pair<u32, u32>> g_fake_ips;  // (address shown to the game, real address)
+static void load_hosts() {
+    static std::once_flag once;
     std::call_once(once, [] {
         FILE* f = fopen((g_root_dir + "/hosts.txt").c_str(), "r"); if (!f) return;
         char a[256], b[256], line[600];
-        while (fgets(line, sizeof line, f)) if (line[0] != '#' && sscanf(line, "%255s %255s", a, b) == 2) map.emplace_back(a, b);
-        fclose(f); logf("hosts.txt: %zu redirects", map.size());
+        while (fgets(line, sizeof line, f)) {
+            if (line[0] == '#' || sscanf(line, "%255s %255s", a, b) != 2) continue;
+            unsigned pf, pt;
+            if (!strcmp(a, "port")) { if (sscanf(line, "port %u %u", &pf, &pt) == 2) g_port_map.emplace_back((u16)pf, (u16)pt); continue; }
+            unsigned o[4]; char tail;
+            if (sscanf(b, "%u.%u.%u.%u%c", &o[0], &o[1], &o[2], &o[3], &tail) == 4) {
+                u32 real = o[0] | o[1] << 8 | o[2] << 16 | o[3] << 24;  // network order on a little-endian host
+                if (!o[0] || !o[1] || !o[2] || !o[3]) {
+                    // The game's curl copies a resolved address only if strlen() of its 4 raw bytes is >= 4,
+                    // so an address with a 0 byte (127.0.0.1, 10.0.0.5...) is silently dropped. Hand the
+                    // game 198.18.1.N instead and turn it back into the real address in connect().
+                    u32 n = 1;
+                    for (auto& f : g_fake_ips) if (f.second == real) n = 0;
+                    if (n) { n = (u32)g_fake_ips.size() + 1; u32 fake = 198 | 18 << 8 | 1 << 16 | n << 24; g_fake_ips.emplace_back(fake, real); }
+                    for (auto& f : g_fake_ips) if (f.second == real) { snprintf(b, sizeof b, "198.18.1.%u", f.first >> 24); g_redirect_ips.push_back(f.first); }
+                }
+                g_redirect_ips.push_back(real);
+            }
+            g_host_map.emplace_back(a, b);
+        }
+        fclose(f); logf("hosts.txt: %zu redirects, %zu port remaps", g_host_map.size(), g_port_map.size());
     });
+}
+// rewrites the address/port (network order) a connect() really goes to
+void hle_connect_redirect(u32* ip_net, u16* port_net) {
+    load_hosts();
+    if (std::find(g_redirect_ips.begin(), g_redirect_ips.end(), *ip_net) == g_redirect_ips.end()) return;
+    for (auto& f : g_fake_ips) if (f.first == *ip_net) { *ip_net = f.second; break; }
+    auto sw = [](u16 v) { return (u16)(v >> 8 | v << 8); };
+    for (auto& [a, b] : g_port_map) if (a == sw(*port_net)) { *port_net = sw(b); break; }
+}
+const char* hle_host_redirect(const char* n) {
+    load_hosts();
+    auto& map = g_host_map;
     if (!n) return n;
     std::string h = n;
     for (auto& [k, v] : map) {
@@ -447,11 +484,34 @@ static int my_socket(int d, int t, int p) { int ht = t & 0xf; if (t & 04000) ht 
 static hostent* my_gethostbyname(const char* n) {
     if (getenv("OAC_NETTRACE")) { extern int g_trace_tid; g_trace_tid = cur_thread()->id; }
     n = host_redirect(n);
-    hostent* h = ::gethostbyname(n); int e = errno;
-    logf("[t%d] gethostbyname(%s) -> %s", cur_thread()->id, n ? n : "null", h && h->h_addr_list[0] ? inet_ntoa(*(in_addr*)h->h_addr_list[0]) : "NULL");
-    errno = e; return h;
+    // glibc returns one static hostent for the whole process; bionic keeps it per thread. curl resolves
+    // on several threads at once, so copy the answer into thread-local storage under a lock.
+    struct Copy { hostent h; std::string name; std::vector<std::string> addrs; std::vector<char*> list; char* noalias = nullptr; };
+    static thread_local Copy cp; static std::mutex m;
+    hostent* r = nullptr; int e;
+    {
+        std::lock_guard<std::mutex> lk(m);
+        hostent* h = ::gethostbyname(n); e = errno;
+        if (h) {
+            cp.name = h->h_name ? h->h_name : ""; cp.addrs.clear(); cp.list.clear();
+            for (char** a = h->h_addr_list; a && *a; a++) cp.addrs.emplace_back(*a, h->h_length);
+            for (auto& a : cp.addrs) cp.list.push_back(a.data());
+            cp.list.push_back(nullptr);
+            cp.h.h_name = cp.name.data(); cp.h.h_aliases = &cp.noalias; cp.h.h_addrtype = h->h_addrtype; cp.h.h_length = h->h_length;
+            cp.h.h_addr_list = cp.list.data(); r = &cp.h;
+        }
+    }
+    char ip[64] = "NULL"; if (r && r->h_addr_list[0]) inet_ntop(AF_INET, r->h_addr_list[0], ip, sizeof ip);
+    logf("[t%d] gethostbyname(%s) -> %s", cur_thread()->id, n ? n : "null", ip);
+    errno = e; return r;
 }
 static int my_connect(int fd, const sockaddr* a, u32 l) {
+    sockaddr_in remap;
+    if (a && a->sa_family == AF_INET && l >= sizeof remap) {
+        memcpy(&remap, a, sizeof remap);
+        hle_connect_redirect(&remap.sin_addr.s_addr, &remap.sin_port);
+        a = (const sockaddr*)&remap;
+    }
     int r = ::connect(fd, a, l); int e = errno;
     if (a && a->sa_family == AF_INET) { auto* s = (const sockaddr_in*)a; char b[64]; inet_ntop(AF_INET, &s->sin_addr, b, sizeof b); logf("connect(%d, %s:%d) -> %d errno %d", fd, b, ntohs(s->sin_port), r, r ? e : 0); }
     errno = e; return r;
