@@ -8,6 +8,12 @@ Pacchetti (libGame 4.2.5; tra parentesi il numero 1.3):
        0x13d ATTACK_STOP        niente altro (0x204)
        0x13e ATTACK_MELEE_HIT   u64 attaccante, u64 colpito, u64 colpito, u32 tipo, u32 danno,
                                 u32, u32 (0x206; tipo 7 normale, 5 critico, 0 mancato)
+  S->C 0x93  OBJECT_STATUS      u64 unità (0x20a/0x40a), poi vtable+0x2c0 (creatura 0x2f1510): u32 livello,
+                                vita, mana, vita max, mana max, u32; con vita 0 il client la fa morire
+                                (vtable+0x218: animazione die_ground) (0x106)
+  S->C 0x9d  REMOVE_OBJECT      u64 oggetto (0x554a20 -> vtable+0x98) (0x10c)
+  S->C 0x9e  VALUE_UPDATE       u64 oggetto, u32 numero bit, maschera (u32 ogni 32 bit), poi un u32
+                                per ogni campo (0x55b014 -> vtable+0x28 = 0x3055a0; 0x10e). Campo 7 vita.
   S->C 0x24a SPELL_START        u64 lanciatore, u32 abilità, u32 ms, u32, bersaglio (0x246)
   S->C 0x24b SPELL_GO           u64 lanciatore, u32 abilità, u32, f32, bersaglio, u8 (0x247)
        bersaglio (0x33afc0): u32 0, u64 guid, 3f posizione
@@ -21,10 +27,28 @@ from common import log
 SWING_S = 2.0       # cadenza dell'attacco automatico
 MELEE_RANGE = 4.0
 HIT_NORMAL, HIT_CRIT = 7, 5
+CORPSE_S, RESPAWN_S = 15, 20
 
 
 def melee_hit(attacker, victim, dmg, crit=False):
     return struct.pack("<QQQQIIII", attacker, attacker, victim, victim, HIT_CRIT if crit else HIT_NORMAL, dmg, 0, 1)
+
+
+HP, MAXHP = 7, 8
+
+
+def value_update(guid, fields):
+    """fields: {indice campo: valore u32}"""
+    n = max(fields) + 1
+    mask = [0] * ((n + 31) // 32)
+    for i in fields:
+        mask[i // 32] |= 1 << (i % 32)
+    d = struct.pack("<QI", guid, n) + struct.pack(f"<{len(mask)}I", *mask)
+    return d + b"".join(struct.pack("<I", fields[i] & 0xffffffff) for i in sorted(fields))
+
+
+def status(cr):
+    return struct.pack("<QIIIIII", cr.guid, cr.level, max(cr.hp, 0), 0, cr.max_hp, 0, 0)
 
 
 def target_struct(guid, pos):
@@ -89,14 +113,32 @@ class Combat:
         dmg = min(dmg, cr.hp)
         cr.hp -= dmg
         self.s.send(0x13e, melee_hit(self.hero_guid(), cr.guid, dmg, crit))
+        self.s.send(0x93, status(cr))
         log(f"GS colpo a {cr.guid:#x}: {dmg} (vita {cr.hp}/{cr.max_hp})")
         if cr.hp <= 0:
             self.kill(cr)
 
     def kill(self, cr):
         log(f"GS creatura {cr.guid:#x} morta")
+        cr.dead = True
         if self.target == cr.guid:
             self.stop_auto()
+        asyncio.ensure_future(self.corpse(cr))
+
+    async def corpse(self, cr):
+        """Il cadavere resta CORPSE_S secondi, poi sparisce; dopo RESPAWN_S il mostro ricompare."""
+        try:
+            await asyncio.sleep(CORPSE_S)
+            self.s.send(0x9d, struct.pack("<Q", cr.guid))
+            self.s.creatures.pop(cr.guid, None)
+            await asyncio.sleep(RESPAWN_S)
+            cr.hp, cr.dead = cr.max_hp, False
+            cr.pos = cr.home
+            self.s.creatures[cr.guid] = cr
+            self.s.send(0x94, struct.pack("<Q", cr.guid) + cr.data())
+            log(f"GS creatura {cr.guid:#x} ricomparsa")
+        except Exception as e:  # noqa: BLE001
+            log(f"GS errore ricomparsa: {e!r}")
 
     # ------------------------------------------------------------------ abilità
     def cast(self, spell, guid):

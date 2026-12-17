@@ -315,7 +315,7 @@ def refresh_view(s):
     if c is None or not hasattr(s, "creatures"):
         return
     new = [cr for cr in world.creatures_near(c.get("map", 1), tuple(c.get("pos", (0, 0, 0))), VIEW_RADIUS)
-           if cr.guid not in s.creatures]
+           if cr.guid not in s.creatures and not cr.dead]
     for cr in new:
         s.creatures[cr.guid] = cr
         s.send(0x94, struct.pack("<Q", cr.guid) + cr.data(), quiet=True)
