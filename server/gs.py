@@ -301,6 +301,7 @@ def on_load_map_finish(s, p):
     log(f"GS mappa caricata, invio l'eroe {c['name']!r}")
     # 0x94 (libGame 0x5546d0): u64 id + dati dell'oggetto; per l'eroe il client usa l'oggetto creato con 0x44
     s.send(0x94, struct.pack("<Q", guid(c)) + hero_data(c))
+    items.send_bag(s, c)
     s.send(0x246, skills.spell_init(c))
     log(f"GS abilita': {[skills.name(x) for x in skills.bar(c)]}")
     # di nuovo quando l'interfaccia di gioco e' pronta (il primo puo' arrivare prima della HUD)

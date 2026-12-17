@@ -1,6 +1,6 @@
 """Items and bag (4.2.5 client), from the client's items table.
 
-Item data (libGame 0x5db514, called for each item of the bag list 0x2ddd60 in the hero data):
+Item data (libGame 0x5db514, read when 0x94 creates an item object, guid type 4):
   u32 slot (0..16 equipped, 17.. bag), u32 name text id, u32 suffix, 5 u32 (+0x34 entry, ...,
   +0x44 quality), fields 3..7 (field 3 = count), u32, u32 n + n x (u32, u32) enchantments,
   7 u32, field 11, 10 u32, u32 expiry (0 = none).
@@ -42,9 +42,14 @@ def bag(c):
 
 
 def bag_block(c):
-    """Bag part of the hero data (0x2c9e04): 8 u32 (sizes), u32 n, n x (u64 guid, item data)."""
-    its = bag(c)
+    """Bag part of the hero data (0x2c9e04): 8 u32 (container sizes at hero+0x21e8), u32 n + items.
+    The items themselves are sent afterwards with 0x94 (see send_bag), so the list here is empty."""
     size = c.get("bag_slots", BAG_START)
-    # 8 u32 at hero+0x21e8.. (container sizes, +0x21e8 = bag), then the list (0x2ddd60)
-    d = struct.pack("<8I", size, 0, size, 0, 0, 0, 0, 0) + struct.pack("<I", len(its))
-    return d + b"".join(struct.pack("<Q", guid(it)) + data(it) for it in its)
+    return struct.pack("<8I", size, 0, size, 0, 0, 0, 0, 0) + struct.pack("<I", 0)
+
+
+def send_bag(s, c):
+    """Each item is its own object: S->C 0x94 with an item guid (type 4) + item data puts it in the
+    hero's bag (0x5546d0 -> 0x2ddb78 -> 0x2dd7dc)."""
+    for it in bag(c):
+        s.send(0x94, struct.pack("<Q", guid(it)) + data(it))
