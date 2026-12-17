@@ -208,7 +208,7 @@ def hero_data(c):
     d += struct.pack("<II", 0, f[6])
     d += bytes(72 * 4)
     d += struct.pack("<8I", 12, 0, 12, 0, 0, 0, 0, 0) + struct.pack("<I", 0)
-    d += struct.pack("<II", 0, 0) + bytes(8)
+    d += quests.hero_block(c) + struct.pack("<I", 0) + bytes(8)
     return d
 
 
@@ -455,6 +455,27 @@ def on_quest_status(s, p):
     if getattr(s, "quests", None) is None:
         s.quests = quests.Quests(s)
     s.quests.on_status(struct.unpack_from("<Q", p)[0])
+
+
+@handler(0x446)
+def on_quest_accept(s, p):
+    npc, q = struct.unpack_from("<QI", p)
+    if getattr(s, "quests", None) is None:
+        s.quests = quests.Quests(s)
+    s.quests.on_accept(npc, q, log)
+
+
+@handler(0x447)  # da verificare: pulsante Complete (0x503 della 1.3), u64 npc, u32 quest
+def on_quest_finish(s, p):
+    npc, q = struct.unpack_from("<QI", p)
+    if getattr(s, "quests", None) is None:
+        s.quests = quests.Quests(s)
+    s.quests.on_finish(npc, q, log, fight(s).give_xp)
+
+
+@handler(0x442)  # u64 npc, u32: arriva quando si apre il dialogo (nessuna risposta)
+def on_quest_talk(s, p):
+    pass
 
 
 @handler(0x247)

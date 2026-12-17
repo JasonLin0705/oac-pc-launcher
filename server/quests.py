@@ -6,6 +6,11 @@ Pacchetti (libGame 4.2.5; tra parentesi il numero 1.3):
   S->C 0x455 QUEST_GET_QUEST  finestra di dialogo (0x555ddc -> 0x2f63a4), come 0x50b della 1.3: u64 npc,
         u32 quest, u32, u32, u32 tipo; tipi 4..8: u32 x 3 id testo (il 4 aggiunge un u32 testo);
         poi 24 u32, u32 denaro, 4 liste di oggetti (u32 n + n x (u64, dati oggetto))
+  C->S 0x446 QUEST_ACCEPT     u64 npc, u32 quest (pulsante Accept) (0x502)
+  S->C 0x456 QUEST_ACCEPT     (0x2f6f8c) u32 quest, u32 posizione nel registro (0-11), voce del registro
+        (0x331640, come la 1.3), u32 n, u64 npc, n x (u32, u32) (0x50c)
+  S->C 0x455 tipi 9..12 (ricompensa): u32 titolo, u32 testo, u32, poi la stessa coda dell'offerta
+  S->C 0x458 QUEST_COMPLETE   (0x2f72e4) u32 quest, u32 n, u64 npc, n x (u32, u32) (0x50e)
   S->C 0x454 QUEST_STATUS   u8 n, n x (u64 creatura, u32 stato) (0x555cdc -> vtable+0x318 = 0x2fef5c,
         stato a +0x12c; icone 0x2fe82c): 1/2 livello troppo basso, 4 in corso, 5 disponibile speciale,
         6 verde, 7 normale, 8 rossa; 9 da consegnare speciale, 10 verde, 11 normale, 12 rossa (0x50a)
@@ -13,6 +18,7 @@ Le colonne di quests.tbl sono quelle della 1.3 (4 livello minimo, 8 classi, 16 s
 """
 import struct
 
+import characters
 import tables
 
 STATUS_NONE, STATUS_LOW_LEVEL, STATUS_INCOMPLETE, STATUS_AVAILABLE, STATUS_FINISHED = 0, 1, 4, 7, 11
@@ -20,7 +26,11 @@ STATUS_NONE, STATUS_LOW_LEVEL, STATUS_INCOMPLETE, STATUS_AVAILABLE, STATUS_FINIS
 C_MIN_LEVEL, C_LEVEL, C_CLASSES, C_NEXT, C_PREV = 4, 5, 8, 16, 122
 C_TITLE, C_OFFER, C_OBJECTIVE, C_LOG = 24, 25, 26, 27
 C_MONEY = 108
-DIALOG_OFFER = 7
+DIALOG_OFFER, DIALOG_REWARD = 7, 11
+C_DONE_TEXT = 28
+C_XP = 109
+C_ZONE = 19
+C_OBJ_NAMES = 31
 C_ITEMS, C_ITEM_COUNTS = 35, 39
 C_KILLS, C_KILL_COUNTS = 43, 63
 
@@ -41,11 +51,22 @@ for _q in QUESTS.values():
         PREREQ[_q[0]] = _q[C_PREV]
 
 
+ZONES = {r[0]: r for r in tables.load("quests_zones")[1]}
+
+
 def objectives(q):
     r = QUESTS[q]
     out = [("kill", r[C_KILLS + i], r[C_KILL_COUNTS + i]) for i in range(4) if r[C_KILLS + i] and r[C_KILL_COUNTS + i]]
     out += [("item", r[C_ITEMS + i], r[C_ITEM_COUNTS + i]) for i in range(4) if r[C_ITEMS + i] and r[C_ITEM_COUNTS + i]]
     return out[:4]
+
+
+def zone_block(zid):
+    """u8 presente + riga di quests_zones (id, mappa, 8 float): icona dell'obiettivo sulla mappa."""
+    z = ZONES.get(zid)
+    if not zid or z is None:
+        return b"\x00"
+    return b"\x01" + struct.pack("<II8f", z[0], z[1], *z[2:10])
 
 
 class Quests:
@@ -111,6 +132,14 @@ class Quests:
 
     def on_talk(self, cr, log):
         self.s.talk_npc = cr
+        for q in FINISHERS.get(cr.entry, []):
+            if self.complete(q):
+                r = QUESTS[q]
+                d = struct.pack("<QIIII", cr.guid, q, r[C_LEVEL], 0, DIALOG_REWARD)
+                d += struct.pack("<III", r[C_TITLE], r[C_DONE_TEXT], 0)
+                self.s.send(0x455, d + self.rewards(q))
+                log(f"GS dialogo: ricompensa quest {q}")
+                return
         for q in STARTERS.get(cr.entry, []):
             if self.available(q):
                 r = QUESTS[q]
@@ -120,3 +149,80 @@ class Quests:
                 log(f"GS dialogo: offerta quest {q}")
                 return
         log(f"GS dialogo: nessuna quest per l'NPC {cr.entry}")
+
+    # --- registro ------------------------------------------------------------------------------
+    def entry(self, q):
+        r = QUESTS[q]
+        counts = self.active().get(str(q), [0, 0, 0, 0])
+        d = struct.pack("<IIBIIB", r[C_LEVEL], 0, 0, 0, 0, 0)
+        d += struct.pack("<III", r[C_TITLE], r[C_OBJECTIVE], r[C_LOG])
+        objs = objectives(q)
+        for i in range(4):
+            if i >= len(objs):
+                d += bytes(13 * 4)
+                continue
+            k, e, n = objs[i]
+            name = r[C_OBJ_NAMES + i]
+            if k == "kill":
+                d += struct.pack("<6I", counts[i], 0, 0, 0, 0, 0) + struct.pack("<4I", e, 0, 0, 0)
+                d += struct.pack("<III", 0, n, name)
+            else:
+                d += struct.pack("<6I", 0, 0, counts[i], e, n, 0) + bytes(16) + struct.pack("<III", 0, 0, name)
+        d += struct.pack("<I", 0) + bytes(4 * 4)
+        return d + b"".join(zone_block(r[C_ZONE + i]) for i in range(5))
+
+    def slot(self, q):
+        slots = self.hero.setdefault("quest_slots", {})
+        for k in [k for k in slots if k not in self.active()]:
+            del slots[k]
+        if str(q) not in slots:
+            free = [i for i in range(12) if i not in set(slots.values())]
+            if not free:
+                return None
+            slots[str(q)] = free[0]
+        return slots[str(q)]
+
+    def hero_block(self):
+        qs = [(int(q), self.slot(q)) for q in self.active()]
+        qs = [(q, i) for q, i in qs if i is not None]
+        return struct.pack("<I", len(qs)) + b"".join(struct.pack("<II", q, i) + self.entry(q) for q, i in qs)
+
+    def save(self):
+        characters.update(self.hero["id"], quests=self.active(), quests_done=self.done(),
+                          quest_slots=self.hero.get("quest_slots", {}))
+
+    def on_accept(self, npc, q, log):
+        if q not in QUESTS or not self.available(q):
+            log(f"GS quest {q} non accettabile")
+            return
+        self.active()[str(q)] = [0, 0, 0, 0]
+        i = self.slot(q)
+        if i is None:
+            del self.active()[str(q)]
+            log(f"GS quest {q}: registro pieno")
+            return
+        self.s.send(0x456, struct.pack("<II", q, i) + self.entry(q) + struct.pack("<IQ", 0, npc))
+        self.save()
+        self.refresh()
+        log(f"GS quest {q} accettata")
+
+    def on_finish(self, npc, q, log, give_xp=None):
+        if not self.complete(q):
+            log(f"GS quest {q} non completa")
+            return
+        del self.active()[str(q)]
+        self.hero.get("quest_slots", {}).pop(str(q), None)
+        self.done().append(q)
+        self.s.send(0x458, struct.pack("<IIQ", q, 0, npc))
+        self.save()
+        log(f"GS quest {q} completata")
+        if give_xp and QUESTS[q][C_XP]:
+            give_xp(QUESTS[q][C_XP])
+        self.refresh()
+
+
+def hero_block(c):
+    """Registro delle quest nei dati dell'eroe (0x94): u32 n, n x (u32 quest, u32 posizione, voce)."""
+    class _S:
+        hero = c
+    return Quests(_S()).hero_block()
