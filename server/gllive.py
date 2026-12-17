@@ -96,6 +96,19 @@ def xp_check_file(req, fields):
     return response(200, "f|124|r|s|")
 
 
+@xpfunc(81)
+def xp_get_user_info(req, fields):
+    """GLXPlayerUser::sendGetUserInfo (f=81, u=<uid>). Il parser (libGame 0xe951bc) legge 14 coppie
+    chiave|valore e usa solo i valori, in quest'ordine: stringa (32), stringa (32), stringa (128), bool,
+    stringa, stringa, stringa, numero (double), stringa, stringa, bool, stringa, int64, int.
+    Una risposta vuota lascia i campi NULL e il client va in crash (strlen); un errore mostra un popup vuoto."""
+    acc = accounts.by_uid(fields.get("u", ""))
+    uid = str(acc["uid"]) if acc else fields.get("u", "0")
+    name = acc["name"] if acc else uid
+    vals = [uid, name, "", "0", "", "", "", "0", "", "", "0", "", "0", "0"]
+    return xp_ok(81, [(f"k{i}", v) for i, v in enumerate(vals)])
+
+
 @xpfunc(204)
 def xp_204(req, fields):
     # Chiesta all'avvio con i=0 y=1 nid=0 l=EN u=<id dispositivo>: probabilmente notizie/messaggi.
@@ -135,9 +148,18 @@ def api_messages(req):
     return {"status": "0", "msg": "", "messages": []}
 
 
+# La quinta classe (Knight) si sceglie solo se max_user_chars_level >= 70 (libGame 0x3c1f60):
+# con True e' sempre disponibile.
+UNLOCK_ALL_CLASSES = True
+
+
 @webapi("getconsumedinfo")
 def api_consumed_info(req):
-    return {"status": "0", "msg": "", "characters": [], "gold_amount": "0",
+    import characters
+    best = max([c.get("level", 1) for c in characters.of_account(req.arg("user"))] + [0])
+    if UNLOCK_ALL_CLASSES:
+        best = max(best, 70)
+    return {"status": "0", "msg": "", "characters": [], "gold_amount": "0", "max_user_chars_level": str(best),
             "slots": {"available": "4", "cost": "0"}, "credit": {"gold": "0", "rune": "0"},
             "sub_expired": "2099-12-31 00:00:00", "time": now(), "game_master_level": "0",
             "subscription_status": "1", "rmb_to_runes_rate": "1", "disabled_races": ""}
@@ -154,14 +176,11 @@ def now():
 
 @webapi("getusercharacter")
 def api_user_character(req):
-    try:
-        with open(os.path.join(DATA_DIR, "characters.json"), encoding="utf-8") as f:
-            chars = json.load(f)
-    except (OSError, ValueError):
-        chars = []
+    import characters
     w = WORLDS[0]
-    lst = [{"id": str(c["id"]), "vserver": w["id"], "time": now(), "creation": now(), "cname": c["name"],
-            "vsname": w["name"], "vstatus": "1", "creation_room": "1", "last_login_room": "1"} for c in chars[:10]]
+    lst = [{"id": str(c["id"]), "vserver": w["id"], "time": now(), "creation": c.get("creation", now()),
+            "cname": c["name"], "vsname": w["name"], "vstatus": "1", "creation_room": "1", "last_login_room": "1"}
+           for c in characters.of_account(req.arg("user"))[:10]]
     return {"status": "0", "msg": "", "characters": lst, "creation_room": "1", "last_login_room": "1"}
 
 

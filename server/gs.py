@@ -1,0 +1,296 @@
+"""Game server (GS) per il client 4.2.5: per ora registra tutto quello che arriva.
+
+La lobby (lobby.py) manda il client qui con JoinRoom (0x2106). Connessione TCP in chiaro.
+Frame (libGame 0x5719cc invio, 0x571630 ricezione): u16 lunghezza totale | u16 opcode | u16 contatore | dati.
+Il terzo campo il client lo calcola in invio e lo ignora in ricezione: noi mandiamo 0.
+Tabella dei gestori del client: CGameSession + 0x400 + opcode*16 (riempita da 0x552638).
+Gli opcode sono diversi dalla 1.3: login 0x04 -> 0x05, crea 0x47 -> 0x48, lista 0x4b -> 0x4c.
+"""
+import asyncio
+import socket
+import ssl
+import struct
+
+import characters
+import tables
+from common import CERT, KEY, hexdump, log
+
+GS_PORT = 9001
+HANDLERS = {}
+QUIET = {0x15, 0x58}  # battito del client ogni secondo
+
+
+def handler(op):
+    def deco(fn):
+        HANDLERS[op] = fn
+        return fn
+    return deco
+
+
+class Reader:
+    def __init__(self, data):
+        self.d, self.i = data, 0
+
+    def u8(self):
+        v = self.d[self.i] if self.i < len(self.d) else 0
+        self.i += 1
+        return v
+
+    def u16(self):
+        v = struct.unpack_from("<H", self.d, self.i)[0] if self.i + 2 <= len(self.d) else 0
+        self.i += 2
+        return v
+
+    def u32(self):
+        v = struct.unpack_from("<I", self.d, self.i)[0] if self.i + 4 <= len(self.d) else 0
+        self.i += 4
+        return v
+
+    def u64(self):
+        v = struct.unpack_from("<Q", self.d, self.i)[0] if self.i + 8 <= len(self.d) else 0
+        self.i += 8
+        return v
+
+    def str(self):
+        n = self.u16()
+        v = self.d[self.i:self.i + n].decode("utf-8", "replace")
+        self.i += n
+        return v
+
+    def rest(self):
+        return self.d[self.i:]
+
+
+def pstr(s):
+    """Stringa del protocollo: u16 lunghezza + byte UTF-8."""
+    b = s.encode("utf-8")
+    return struct.pack("<H", len(b)) + b
+
+
+class Session:
+    def __init__(self, reader, writer):
+        self.r, self.w = reader, writer
+        self.peer = writer.get_extra_info("peername")
+        self.uid = None
+
+    def send(self, op, payload=b""):
+        pkt = struct.pack("<HHH", len(payload) + 6, op, 0) + payload
+        log(f"GS S->C 0x{op:03x} len={len(payload)}\n{hexdump(payload)}")
+        self.w.write(pkt)
+
+    async def run(self):
+        buf = b""
+        try:
+            while True:
+                data = await self.r.read(65536)
+                if not data:
+                    break
+                buf += data
+                while len(buf) >= 6:
+                    ln, op = struct.unpack_from("<HH", buf)
+                    if ln < 6 or len(buf) < ln:
+                        break
+                    payload, buf = buf[6:ln], buf[ln:]
+                    h = HANDLERS.get(op)
+                    if op not in QUIET:
+                        log(f"GS C->S 0x{op:03x} len={len(payload)}" + ("" if h else " (non gestito)")
+                            + f"\n{hexdump(payload[:1024])}")
+                    if h:
+                        h(self, payload)
+                await self.w.drain()
+        except (ConnectionError, ssl.SSLError) as e:
+            log(f"GS errore connessione: {e!r}")
+        log(f"GS disconnesso {self.peer}")
+        self.w.close()
+
+
+LOGIN_OK = 0x4001
+CREATE_OK = 0x5001
+DELETE_OK = 0x5002
+PLAYER_TYPE = 0x20a  # parte alta dell'id oggetto di un personaggio giocante
+
+
+def guid(c):
+    return (PLAYER_TYPE << 32) | c["id"]
+
+
+def race_model(race, sex):
+    """character_race.tbl: id razza -> modello maschile (col. 3) / femminile (col. 4)."""
+    try:
+        rows = {r[0]: r for r in tables.load("character_race")[1]}
+        r = rows.get(race) or rows[0]
+        return r[4] if sex else r[3]
+    except Exception as e:  # noqa: BLE001
+        log(f"GS tabella delle razze non disponibile: {e!r}")
+        return 1684
+
+
+def char_fields(c):
+    """Campi dell'oggetto personaggio (u32 per indice). Come nella 1.3 ma dal 32 in poi spostati di uno:
+    3 livello, 4 sesso, 5 razza, 6 modello, 33 classe, 34..37 pelle, acconciatura, colore capelli, volto."""
+    f = [0] * 0x60
+    f[0] = PLAYER_TYPE
+    f[3] = c.get("level", 1)
+    f[4] = c.get("sex", 0)
+    f[5] = c.get("race", 0)
+    f[6] = race_model(f[5], f[4])
+    f[33] = c.get("kind", 1)
+    looks = (list(c.get("looks", [])) + [0] * 5)[:5]
+    f[34:38] = looks[:4]
+    f[79] = looks[4]  # quinto valore dell aspetto (da verificare)
+    return f
+
+
+# record della lista 0x4c dopo l'id u64 (letto da libGame 0x2f02a4): stringa nome, poi 43 u32.
+# Ogni voce e' l'indice del campo; "obj" = valore salvato fuori dai campi, "pos" = posizione (3 float),
+# None = letto e scartato, "flag" = bit 0 azzera il campo 38.
+LIST_LAYOUT = (4, 3, 5, 33, 6, 34, 35, 36, 37, 79, "obj", "pos", 57, 58, 38, None, 39, 40, 41, 42, 43, 44,
+               None, None, None, None, 45, 46, 48, 50, 51, 52, 53, 54, 25, 26, 27, 28, 59, "flag", 80)
+
+
+def char_record(c):
+    f = char_fields(c)
+    out = struct.pack("<Q", guid(c)) + pstr(c["name"])
+    for k in LIST_LAYOUT:
+        if k == "pos":
+            out += struct.pack("<3f", *c.get("pos", (0.0, 0.0, 0.0)))
+        elif isinstance(k, int):
+            out += struct.pack("<I", f[k])
+        else:
+            out += struct.pack("<I", 0)
+    return out
+
+
+@handler(0x18)  # u16 (0x17): versione del protocollo? arriva subito prima del login, nessuna risposta
+def on_hello(s, p):
+    pass
+
+
+@handler(0x04)  # login: stringa uid, stringa token, stringa id dispositivo, ..., nome account, versione
+def on_login(s, p):
+    r = Reader(p)
+    s.uid = r.str()
+    s.token = r.str()
+    log(f"GS login uid={s.uid}")
+    # 0x05 (libGame 0x54c350): u32 esito (0x4001 = ok), u32 livello (salvato in un globale)
+    s.send(0x05, struct.pack("<II", LOGIN_OK, 0))
+
+
+@handler(0x2c)  # dopo il login, senza dati -> 0x2d (libGame 0x563f48): u32 quanti + voci (lista vuota)
+def on_2c(s, p):
+    s.send(0x2d, struct.pack("<I", 0))
+
+
+@handler(0x32)  # dopo il login, senza dati -> 0x33 (libGame 0x56416c): u32
+def on_32(s, p):
+    s.send(0x33, struct.pack("<I", 0))
+
+
+@handler(0x4b)  # lista personaggi
+def on_char_list(s, p):
+    chars = characters.of_account(s.uid)
+    log(f"GS lista personaggi di {s.uid}: {len(chars)}")
+    # 0x4c (libGame 0x54c8a4): u32 quanti + record (u64 id + dati letti da 0x2f02a4);
+    # poi (se un flag globale e' attivo) u32 n + n x u64; poi u32 m + m x u64 (personaggi segnati)
+    s.send(0x4c, struct.pack("<I", len(chars)) + b"".join(char_record(c) for c in chars)
+           + struct.pack("<II", 0, 0))
+
+
+@handler(0x5c)  # controllo del nome nella pagina 4/4: stringa nome + 8 byte
+def on_check_name(s, p):
+    name = Reader(p).str()
+    free = not characters.name_taken(name)
+    log(f"GS controllo nome {name!r}: {'libero' if free else 'gia usato'}")
+    # 0x5d (libGame 0x54dde0): u8 (1 = libero, 0 = gia' usato -> errore 0x5004), stringa nome
+    s.send(0x5d, struct.pack("<B", 1 if free else 0) + pstr(name))
+
+
+@handler(0x47)  # creazione personaggio (libGame 0x54a850, chiamata da 0x3ff9bc)
+def on_create(s, p):
+    """stringa nome, u8 classe, u8 sesso, u16 razza (character_race: 0, 1, 2, 3, 7), 5 u8 di aspetto
+    (pelle, acconciatura, colore capelli, volto, ...)."""
+    r = Reader(p)
+    name = r.str()
+    kind, sex, race = r.u8(), r.u8(), r.u16()
+    looks = [r.u8() for _ in range(5)]
+    log(f"GS creazione personaggio {name!r}: classe={kind} sesso={sex} razza={race} aspetto={looks}")
+    if not name or characters.name_taken(name):
+        log("GS nome gia' usato")
+        s.send(0x48, struct.pack("<I", 0x5004))
+        return
+    c = characters.create(s.uid, name, kind=kind, sex=sex, race=race, looks=looks)
+    log(f"GS creato personaggio {name!r} id={c['id']}")
+    s.send(0x48, struct.pack("<I", CREATE_OK))
+
+
+TLS_CTX = None
+
+
+async def wait_first_byte(sock):
+    """Guarda il primo byte senza consumarlo: 0x16 = il client apre una connessione TLS."""
+    loop = asyncio.get_running_loop()
+    fut = loop.create_future()
+    loop.add_reader(sock.fileno(), lambda: fut.done() or fut.set_result(None))
+    try:
+        await asyncio.wait_for(fut, 30)
+    finally:
+        loop.remove_reader(sock.fileno())
+    return sock.recv(1, socket.MSG_PEEK)
+
+
+async def on_socket(sock):
+    loop = asyncio.get_running_loop()
+    peer = sock.getpeername()
+    try:
+        first = await wait_first_byte(sock)
+    except Exception as e:  # noqa: BLE001
+        log(f"GS {peer}: nessun dato ({e!r})")
+        sock.close()
+        return
+    tls = first == b"\x16"
+    log(f"GS connessione da {peer}, primo byte {first.hex()} ({'TLS' if tls else 'in chiaro'})")
+    reader = asyncio.StreamReader()
+    proto = asyncio.StreamReaderProtocol(reader)
+    try:
+        transport, _ = await loop.connect_accepted_socket(lambda: proto, sock, ssl=TLS_CTX if tls else None)
+    except Exception as e:  # noqa: BLE001
+        log(f"GS {peer}: handshake TLS fallito ({e!r})")
+        sock.close()
+        return
+    writer = asyncio.StreamWriter(transport, proto, reader, loop)
+    await Session(reader, writer).run()
+
+
+async def accept_loop(lsock):
+    loop = asyncio.get_running_loop()
+    while True:
+        sock, _ = await loop.sock_accept(lsock)
+        sock.setblocking(False)
+        asyncio.ensure_future(on_socket(sock))
+
+
+class _Server:
+    def __init__(self, lsock):
+        self.lsock = lsock
+
+    async def serve_forever(self):
+        await accept_loop(self.lsock)
+
+
+async def start_gs(port=GS_PORT):
+    global TLS_CTX
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(CERT, KEY)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1
+    try:
+        ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+    except ssl.SSLError:
+        pass
+    TLS_CTX = ctx
+    lsock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    lsock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    lsock.bind(("127.0.0.1", port))
+    lsock.listen(16)
+    lsock.setblocking(False)
+    log(f"game server in ascolto su :{port}")
+    return _Server(lsock)

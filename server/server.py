@@ -12,11 +12,15 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import web  # noqa: E402
+import lobby  # noqa: E402
+import gs  # noqa: E402
 from common import log  # noqa: E402
 
 
 async def main():
     servers = await web.start_web()
+    servers.append(await lobby.start_lobby(lobby.LOBBY_PORT))
+    servers.append(await gs.start_gs())
     log("server pronto")
     await asyncio.gather(*(s.serve_forever() for s in servers))
 

@@ -1,0 +1,58 @@
+"""Personaggi salvati in data/characters.json (lista di dizionari, uno per personaggio).
+
+Campi: id, account (uid del proprietario), name, kind (classe), race, sex, looks, level, creation.
+"""
+import datetime
+import json
+import os
+import threading
+
+from common import DATA_DIR
+
+PATH = os.path.join(DATA_DIR, "characters.json")
+_lock = threading.Lock()
+
+
+def _load():
+    try:
+        with open(PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def _save(chars):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    tmp = PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(chars, f, indent=1, ensure_ascii=False)
+    os.replace(tmp, PATH)
+
+
+def of_account(uid):
+    return [c for c in _load() if str(c.get("account")) == str(uid)]
+
+
+def name_taken(name):
+    return any(c["name"].lower() == name.lower() for c in _load())
+
+
+def create(uid, name, **fields):
+    with _lock:
+        chars = _load()
+        cid = max([c["id"] for c in chars] + [1000]) + 1
+        c = {"id": cid, "account": int(uid), "name": name, "level": 1,
+             "creation": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), **fields}
+        chars.append(c)
+        _save(chars)
+        return c
+
+
+def delete(uid, cid):
+    with _lock:
+        chars = _load()
+        left = [c for c in chars if not (c["id"] == cid and str(c.get("account")) == str(uid))]
+        if len(left) == len(chars):
+            return None
+        _save(left)
+        return next(c for c in chars if c["id"] == cid)

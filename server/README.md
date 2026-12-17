@@ -8,7 +8,7 @@ Basato sul server della 1.3 (copia di riferimento in `legacy13/`, l'originale no
 Lo avvia il launcher da solo (se non c'è `gamedata/hosts.txt`) e lo chiude con il gioco.
 A mano: `python3 server.py` (serve solo la libreria standard di Python 3).
 
-Ascolta su 127.0.0.1: HTTPS 8443, HTTP 8080 e 20001. Non serve essere root.
+Ascolta su 127.0.0.1: HTTPS 8443, HTTP 8080 e 20001, lobby 9002, game server 9001. Non serve essere root.
 Al primo avvio crea il certificato TLS in `certs/` (`certgen.py`); account, token e log stanno in
 `data/` e `logs/` (fuori da git).
 
@@ -25,6 +25,10 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `glblob.py` | codifica dei parametri `b=` di XPlayer |
 | `accounts.py` | account locali (dalla 1.3), creati al primo login |
 | `certgen.py` | certificato TLS autofirmato generato al primo avvio |
+| `lobby.py` | lobby GLXFaceBookLobby (TCP 9002, uguale alla 1.3): login, lista stanze, ingresso nella stanza |
+| `gs.py` | game server (TCP 9001 in chiaro): login, lista, controllo nome e creazione dei personaggi |
+| `characters.py` | personaggi salvati in `data/characters.json` (per account) |
+| `tables.py` | tabelle del gioco lette dall'OBB del giocatore (`gamedata/*.obb`, o `$OAC_OBB`) |
 | `legacy13/` | il server della 1.3 (riferimento per lobby e protocollo di gioco) |
 | `tools/prova.sh` | prova automatica server + client (MEM=1800M per mettere un tetto alla RAM) |
 
@@ -38,9 +42,18 @@ e stesso `accounts.py` della 1.3; gli account della 1.3 sono stati copiati, quin
 Password sbagliata = 401. Poi `iphone_subscription_player.php?action=verifytoken` restituisce
 uuid/id/osptoken/lobbytoken, e il gioco chiede `getconsumedinfo` e `getusercharacter`.
 
-Prossimo passo: creazione del personaggio e lobby (`legacy13/lobby.py`, protocollo GLXFaceBookLobby).
-Da sapere: XPlayer `f=81` (chiesta dopo il login) per ora risponde errore; una risposta di successo
-vuota fa crashare il client (gli serve qualche campo). Compare un popup vuoto con OK sopra la selezione.
+XPlayer `f=81` (GetUserInfo, chiesta dopo il login) riceve 14 coppie chiave|valore.
+
+### Creazione del personaggio
+Slot "+" → scelta del server ("Local") → la lobby manda il client al game server → razza (5),
+sesso, classe (5), aspetto, nome → il server controlla il nome e salva il personaggio, che compare
+nella lista con classe, livello e server. La quinta classe (Flame Knight) nel gioco originale richiede
+un personaggio di livello 70: qui è sempre disponibile (`UNLOCK_ALL_CLASSES` in `gllive.py`).
+
+Protocollo del game server (in `gs.py` i dettagli): frame `u16 lunghezza | u16 opcode | u16 contatore | dati`;
+login 0x04→0x05, controllo nome 0x5c→0x5d, creazione 0x47→0x48, lista 0x4b→0x4c.
+
+Prossimo passo: PLAY (ingresso nel mondo con il personaggio scelto).
 
 ## Prova automatica
 
@@ -50,4 +63,7 @@ OAC_TAPS="2300:250,597;2360:940,595;2700:1050,93" SHOT=300 tools/prova.sh 125 /t
 Login automatico: aggiungere ai tocchi `2900:625,218;3050:625,303;3200:660,432` e
 `OAC_KEYS="2950:nome;3100:password"` (testo scritto nel campo aperto, poi Invio).
 `OAC_TAPS` = tocchi `fotogramma:x,y` (qui: spunta e Accetta dei termini, chiusura delle notizie).
+Creazione (account nuovo, lista vuota): `4300:155,163` slot, `4600:646,224` server Local,
+`5000:1063,675;5300:1063,675;5600:1063,675` Next ×3, `5850:640,117` campo del nome con
+`OAC_KEYS=...;5950:Nome`, `6250:1048,670` Next finale.
 `SHOT=N` salva un fotogramma ogni N in `gamedata/shot_*.rgba` (convertire con `../port/tools/rgba2png.py`).
