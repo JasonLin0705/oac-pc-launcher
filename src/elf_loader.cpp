@@ -1,6 +1,7 @@
 #include "elf_loader.h"
 #include "mem.h"
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <vector>
 
@@ -24,6 +25,40 @@ const LoadedModule* elf_module_for(u64 a) {
     return nullptr;
 }
 
+// OAC_HOOK="off,off,..." (debug): logs every call of the code at these library offsets, with x0..x3
+// and the return address. The instruction at each offset is moved to a trampoline (SVC hook; original
+// instruction; B back), so it must not be PC-relative: use function entries (stp/sub sp/mov).
+static void install_hooks(LoadedModule& m, u64 area) {
+    u32* tramp = reinterpret_cast<u32*>(m.base + area);
+    for (const char* p = getenv("OAC_HOOK"); p && *p;) {
+        char* end; u64 off = strtoull(p, &end, 0);
+        if (end == p) break;
+        int sreg = -1;                          // "off/sN": xN points to a C string, print it
+        if (*end == '/' && end[1] == 's') { sreg = (int)strtol(end + 2, &end, 10); }
+        p = *end ? end + 1 : end;
+        u32* at = reinterpret_cast<u32*>(m.base + off);
+        u32 ins = *at;
+        bool pcrel = (ins & 0x1f000000u) == 0x10000000u || (ins & 0x7c000000u) == 0x14000000u ||
+                     (ins & 0xff000010u) == 0x54000000u || (ins & 0x7e000000u) == 0x34000000u ||
+                     (ins & 0x7e000000u) == 0x36000000u || (ins & 0x3b000000u) == 0x18000000u;
+        if (pcrel) { logf("[hook] lib+%llx: PC-relative instruction %08x, not hooked", (unsigned long long)off, ins); continue; }
+        u64 stub = hle_make_stub("hook", [off, sreg, base = (u64)m.base](JitCtx& c) {
+            const char* str = sreg >= 0 && c.x(sreg) ? (const char*)c.x(sreg) : "";
+            logf("[hook] lib+%llx x0=%llx x1=%llx x2=%llx x3=%llx lr=lib+%llx %.80s", (unsigned long long)off,
+                 (unsigned long long)c.x(0), (unsigned long long)c.x(1), (unsigned long long)c.x(2), (unsigned long long)c.x(3),
+                 (unsigned long long)(c.x(30) - base), str);
+        });
+        tramp[0] = *reinterpret_cast<u32*>(stub);          // SVC #n of the stub
+        tramp[1] = ins;
+        i64 back = (i64)((u8*)(at + 1) - (u8*)(tramp + 2)) / 4;
+        tramp[2] = 0x14000000u | ((u32)back & 0x3ffffffu);
+        i64 there = (i64)((u8*)tramp - (u8*)at) / 4;
+        *at = 0x14000000u | ((u32)there & 0x3ffffffu);
+        logf("[hook] lib+%llx hooked", (unsigned long long)off);
+        tramp += 4;
+    }
+}
+
 bool elf_load(const std::string& path, LoadedModule& m, const ImportResolver& resolve) {
     std::ifstream f(path, std::ios::binary);
     if (!f) { logf("elf: cannot open %s", path.c_str()); return false; }
@@ -34,6 +69,8 @@ bool elf_load(const std::string& path, LoadedModule& m, const ImportResolver& re
     u64 maxv = 0;
     for (int i = 0; i < eh->phnum; i++) if (ph[i].type == PT_LOAD) maxv = std::max(maxv, ph[i].vaddr + ph[i].memsz);
     m.size = (maxv + 0xffff) & ~0xffffull;
+    const u64 hook_area = getenv("OAC_HOOK") ? m.size : 0;   // trampolines for OAC_HOOK (debug)
+    if (hook_area) m.size += 0x10000;
     m.base = static_cast<u8*>(mem_alloc(m.size));
     if (!m.base) return false;
     u64 dyn_off = 0;
@@ -106,6 +143,7 @@ bool elf_load(const std::string& path, LoadedModule& m, const ImportResolver& re
     }
     for (u64 i = 0; i < fasz / 8; i++) m.fini_array.push_back(reinterpret_cast<u64*>(m.base + fa)[i]);
     m.name = path;
+    if (hook_area) install_hooks(m, hook_area);
     g_modules.push_back(&m);
     logf("elf: loaded %s at %p (size %zx, %zu exports, %zu init)", path.c_str(), m.base, m.size, m.exports.size(), m.init_array.size());
     return true;

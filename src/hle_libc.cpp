@@ -582,8 +582,15 @@ void hle_register_libc() {
     WF("exp2", my_exp2); WF("isinf", my_isinf); WF("isnan", my_isnan); WF("__isinff", my_isinff); WF("__isnanf", my_isnanf);
     WF("__signbit", my_signbit); WF("__signbitf", my_signbitf);
     // string / memory
-    hle_regw("memchr", static_cast<const void* (*)(const void*, int, size_t)>(&::memchr)); W(memcmp); W(memcpy); W(memmove); W(memset); W(strcasecmp); W(strcat); hle_regw("strchr", static_cast<const char* (*)(const char*, int)>(&::strchr)); W(strcmp); W(strcpy);
-    W(strdup); W(strlen); W(strncasecmp); W(strncmp); W(strncpy); hle_regw("strpbrk", static_cast<const char* (*)(const char*, const char*)>(&::strpbrk)); hle_regw("strrchr", static_cast<const char* (*)(const char*, int)>(&::strrchr)); hle_regw("strstr", static_cast<const char* (*)(const char*, const char*)>(&::strstr)); W(strtok); W(strtok_r);
+    hle_regw("memchr", static_cast<const void* (*)(const void*, int, size_t)>(&::memchr)); W(memcmp); W(memmove); W(memset); W(strcasecmp); hle_regw("strchr", static_cast<const char* (*)(const char*, int)>(&::strchr)); W(strcmp);
+    // The game copies strings onto themselves (libGame 0x5e49d4 strips "group_"/"__SUB_" from control paths
+    // with strcpy(buf, buf + k)): bionic copies front to back and that works, glibc's vector copies do not
+    // (menu buttons came out as "btn2btn2" and did nothing). So these behave like memmove.
+    hle_regw("memcpy", +[](void* d, const void* s, size_t n) { return memmove(d, s, n); });
+    hle_regw("strcpy", +[](char* d, const char* s) { memmove(d, s, strlen(s) + 1); return d; });
+    hle_regw("strcat", +[](char* d, const char* s) { memmove(d + strlen(d), s, strlen(s) + 1); return d; });
+    W(strdup); W(strlen); W(strncasecmp); W(strncmp);
+    hle_regw("strncpy", +[](char* d, const char* s, size_t n) { size_t i = 0; for (; i < n && s[i]; i++) d[i] = s[i]; for (; i < n; i++) d[i] = 0; return d; }); hle_regw("strpbrk", static_cast<const char* (*)(const char*, const char*)>(&::strpbrk)); hle_regw("strrchr", static_cast<const char* (*)(const char*, int)>(&::strrchr)); hle_regw("strstr", static_cast<const char* (*)(const char*, const char*)>(&::strstr)); W(strtok); W(strtok_r);
     W(strerror);
     WF("strlcpy", my_strlcpy); WF("strerror_r", my_strerror_r); WF("basename", my_basename);
     hle_regw("strcoll_l", +[](const char* a, const char* b, void*) { return strcmp(a, b); });
