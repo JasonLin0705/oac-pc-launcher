@@ -5,7 +5,7 @@ Item data (libGame 0x5db514, read when 0x94 creates an item object, guid type 4)
   +0x44 quality), fields 3..7 (field 3 = count), u32, u32 n + n x (u32, u32) enchantments,
   7 u32, field 11, 10 u32, u32 expiry (0 = none).
 Unlike 1.3 the item prototype is not sent: the client reads it from its own table.
-items.tbl: 1 class (2 weapon, 4 armour), 3 name text, 5 quality, 11 slot type, 16 required level.
+items.tbl: 1 class (2 weapon, 4 armour), 3 name text, 5 quality, 11 slot type, 15 required level.
 """
 import struct
 
@@ -16,7 +16,7 @@ BAG_FIRST = 0x15   # 0..20 equipment, bag from 21 (libGame 0x2d84b8; container s
 BAG_START = 12
 
 ITEMS = {r[0]: r for r in tables.load("items")[1]}
-STARTER_WEAPON = 1103   # level 1 one-handed weapon
+STARTER_WEAPON = 3907   # one-handed weapon, required level (col 15) 1
 
 
 def guid(it):
