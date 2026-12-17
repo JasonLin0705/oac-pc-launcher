@@ -18,6 +18,7 @@ import skills
 import world
 import combat
 import quests
+import items
 from common import CERT, KEY, hexdump, log
 
 GS_PORT = 9001
@@ -207,7 +208,7 @@ def hero_data(c):
     d += struct.pack("<23I", *(f[i] for i in HERO_EXTRA))
     d += struct.pack("<II", 0, f[6])
     d += bytes(72 * 4)
-    d += struct.pack("<8I", 12, 0, 12, 0, 0, 0, 0, 0) + struct.pack("<I", 0)
+    d += items.bag_block(c)
     d += quests.hero_block(c) + struct.pack("<I", 0) + bytes(8)
     return d
 
