@@ -17,11 +17,12 @@ import tables
 import skills
 import world
 import combat
+import quests
 from common import CERT, KEY, hexdump, log
 
 GS_PORT = 9001
 HANDLERS = {}
-QUIET = {0x15, 0x58, 0x223, 0x229}  # battito del client ogni secondo
+QUIET = {0x15, 0x58, 0x223, 0x229, 0x443}  # battito del client ogni secondo
 
 
 def handler(op):
@@ -430,6 +431,12 @@ async def start_gs(port=GS_PORT):
 def on_select_target(s, p):
     """C->S 0x138: u64 guid della creatura toccata (bersaglio)."""
     s.target = struct.unpack_from("<Q", p)[0] if len(p) >= 8 else 0
+    cr = getattr(s, "creatures", {}).get(s.target)
+    if cr is not None and cr.friendly:
+        if getattr(s, "quests", None) is None:
+            s.quests = quests.Quests(s)
+        s.quests.on_talk(cr, log)
+        return
     log(f"GS attacco su {s.target:#x}")
     fight(s).start_auto(s.target)
 
@@ -439,6 +446,15 @@ def fight(s):
         s.combat = combat.Combat(s)
     s.hero_guid = guid(s.hero)
     return s.combat
+
+
+@handler(0x443)
+def on_quest_status(s, p):
+    if getattr(s, "hero", None) is None:
+        return
+    if getattr(s, "quests", None) is None:
+        s.quests = quests.Quests(s)
+    s.quests.on_status(struct.unpack_from("<Q", p)[0])
 
 
 @handler(0x247)
