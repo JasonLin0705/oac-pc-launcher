@@ -17,12 +17,14 @@ import tables
 import skills
 import world
 import combat
+import power
 import quests
 import items
 import loot
 import equipment
 import usable
 import merchants
+import objects
 import chat
 import teleport
 from common import CERT, KEY, hexdump, log
@@ -190,7 +192,7 @@ def hero_fields(c):
     da verificare in 4.2.5: 7/8 vita, 10/11 mana, 19..22 velocita' come float)."""
     f = char_fields(c)
     f[7] = f[8] = c.get("max_hp", 250)
-    f[10] = f[11] = c.get("max_mp", 100)
+    f[10], f[11] = min(c.get("mp", power.start_value(c)), power.max_of(c)), power.max_of(c)
     f[19], f[20], f[21], f[22] = fbits(6.0), fbits(0.0), fbits(6.0), fbits(0.0)
     f[combat.XP], f[combat.XP_NEXT] = c.get("xp", 0), combat.xp_next(f[3])
     f[loot.MONEY] = c.get("money", 0)
@@ -331,6 +333,7 @@ def on_load_map_finish(s, p):
     # di nuovo quando l'interfaccia di gioco e' pronta (il primo puo' arrivare prima della HUD)
     asyncio.get_running_loop().call_later(6, lambda: s.send(0x246, skills.spell_init(c)))
     s.creatures = {}
+    s.objects = set()
     refresh_view(s)
     chat.join(s)
     teleport.on_loaded(s)      # after a teleport to another map
@@ -351,6 +354,15 @@ def refresh_view(s):
         s.send(0x94, struct.pack("<Q", cr.guid) + cr.data(), quiet=True)
     if new:
         log(f"GS creature inviate: {len(new)} (totale {len(s.creatures)})")
+    if not hasattr(s, "objects"):
+        s.objects = set()
+    objs = [o for o in objects.near(c.get("map", 1), tuple(c.get("pos", (0, 0, 0))), VIEW_RADIUS)
+            if o.guid not in s.objects]
+    for o in objs:
+        s.objects.add(o.guid)
+        s.send(0x94, struct.pack("<Q", o.guid) + o.data(), quiet=True)
+    if objs:
+        log(f"GS objects sent: {len(objs)} (total {len(s.objects)})")
 
 
 def on_move(s, p, moving):

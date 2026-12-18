@@ -27,6 +27,7 @@ import time
 import characters
 import auras
 import equipment
+import power
 from common import log
 
 SWING_S = 2.0       # cadenza dell'attacco automatico
@@ -97,12 +98,14 @@ class Combat:
         self.last_hit = 0.0      # when a monster last hit the hero
         self.regen_task = asyncio.ensure_future(self.regen_loop())
         self.auras = auras.Auras(s)
+        self.power = power.Power(s, lambda: bool(self.aggro) or (self.task is not None and not self.task.done()))
 
     def close(self):
         for t in [self.task, self.regen_task, *self.aggro.values()]:
             if t is not None and not t.done():
                 t.cancel()
         self.auras.stop()
+        self.power.stop()
 
     # ------------------------------------------------------------------ the hero's life
     @property
@@ -120,7 +123,7 @@ class Combat:
     def hero_status(self):
         c = self.hero
         return struct.pack("<QIIIIII", self.hero_guid(), c.get("level", 1), max(self.hp, 0),
-                           c.get("max_mp", 100), self.max_hp, c.get("max_mp", 100), 0)
+                           c.get("mp", 0), self.max_hp, power.max_of(c), 0)
 
     def set_hp(self, hp):
         self.hero["hp"] = max(0, min(int(hp), self.max_hp))
@@ -185,6 +188,7 @@ class Combat:
         dmg = min(self.auras.absorb(dmg), self.hp)
         self.last_hit = time.monotonic()
         self.s.send(0x13e, melee_hit(cr.guid, self.hero_guid(), dmg, crit), quiet=True)
+        self.power.on_hit_taken()
         self.set_hp(self.hp - dmg)
         log(f"GS {cr.guid:#x} colpisce l'eroe: {dmg} (vita {self.hp}/{self.max_hp})")
         if self.dead:
@@ -201,6 +205,7 @@ class Combat:
         self.hero["hp"] = max(1, int(self.max_hp * part))
         self.s.send(UNIT_REVIVE, struct.pack("<Q", self.hero_guid()))
         self.set_hp(self.hero["hp"])
+        self.power.reset()
         log(f"GS l'eroe risorge ({self.hp}/{self.max_hp})")
 
     @property
@@ -259,6 +264,7 @@ class Combat:
         dmg = min(int(dmg * TEST_DMG), cr.hp)
         cr.hp -= dmg
         self.s.send(0x13e, melee_hit(self.hero_guid(), cr.guid, dmg, crit))
+        self.power.on_hit_dealt()
         self.s.send(0x93, status(cr))
         log(f"GS colpo a {cr.guid:#x}: {dmg} (vita {cr.hp}/{cr.max_hp})")
         if cr.hp <= 0:
@@ -306,6 +312,8 @@ class Combat:
         c["level"], c["xp"] = lvl, xp
         characters.update(c["id"], level=lvl, xp=xp)
         self.s.send(0x9e, value_update(self.hero_guid(), {LEVEL: lvl, XP: xp, XP_NEXT: xp_next(lvl)}))
+        if up:
+            self.power.on_level()
         log(f"GS esperienza +{amount}: livello {lvl}, {xp}/{xp_next(lvl)}" + (" - LIVELLO SUPERIORE" if up else ""))
 
     # ------------------------------------------------------------------ abilità
@@ -326,6 +334,11 @@ class Combat:
         cr = self.creature(guid or self.target)
         if cr is None or cr.dead:
             cr = self.nearest_enemy()     # no target: the nearest monster (as the client's auto target)
+        if not self.power.can_pay(spell):
+            kind, amount = power.cost(spell)
+            log(f"GS {spell}: not enough {power.NAMES.get(kind)} ({self.power.cur}/{amount})")
+            return
+        self.power.pay(spell)
         tgt = target_struct(cr.guid, cr.pos) if cr else target_struct(self.hero_guid(), tuple(self.hero["pos"]))
         self.s.send(0x24b, struct.pack("<QIIf", self.hero_guid(), spell, 0, 0.0) + tgt + b"\0")
         level = self.hero.get("level", 1)
