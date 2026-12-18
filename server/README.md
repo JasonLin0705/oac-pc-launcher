@@ -29,11 +29,26 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `world.py` | creature e NPC del mondo dalle tabelle del client (creature_spawns, creature_proto, creature_appearance) |
 | `gs.py` | game server (TCP 9001 in chiaro): login, lista, controllo nome, creazione dei personaggi e ingresso nel mondo |
 | `characters.py` | personaggi salvati in `data/characters.json` (per account) |
+| `combat.py` | combattimento: attacco automatico, abilità, mostri che contrattaccano, morte, rinascita, rigenerazione |
+| `auras.py` | effetti nel tempo delle abilità con le icone: danno e cura nel tempo, stordimento, scudo |
+| `items.py`, `loot.py` | borsa (oggetti, pile, riordino), bottino dei mostri e denaro |
+| `equipment.py` | equipaggiamento: Equip dal suggerimento, trascinamento, aspetto dell'eroe |
+| `usable.py` | oggetti usabili (pozioni) |
+| `merchants.py` | mercanti: lista merci, compra, vendi |
+| `teleport.py` | teletrasporto, rinascita al cimitero più vicino, mappa dei viaggi e dialoghi dei teletrasportatori |
+| `chat.py` | chat tra i giocatori collegati |
+| `quests.py`, `skills.py` | missioni; abilità e barra degli incantesimi (salvata) |
 | `tables.py` | tabelle del gioco lette dall'OBB del giocatore (`gamedata/*.obb`, o `$OAC_OBB`) |
 | `legacy13/` | il server della 1.3 (riferimento per lobby e protocollo di gioco) |
 | `tools/prova.sh` | prova automatica server + client (MEM=1800M per mettere un tetto alla RAM) |
 
-Il client oggi arriva a: Termini d'uso → login → **selezione del personaggio** (`screens/selezione_personaggio_425.png`).
+Il client oggi arriva a: Termini d'uso → login → selezione del personaggio → **mondo di gioco**: si
+combatte, si raccoglie il bottino, si equipaggia, si usano le pozioni, si compra e vende dai mercanti
+(Barbara al villaggio), si muore e si rinasce sul posto o al cimitero.
+
+Non ancora: banca (il client 4.2.5 non ha la finestra), talenti (nella 4.2.5 sono diversi dalla 1.3),
+posta, cavalcature, dungeon, crafting; la finestra di dialogo degli NPC (teletrasportatori) non si apre
+ancora e la casella della chat non è stata provata.
 
 ### Login
 Nella schermata di login scrivi nome e password (la tastiera del PC funziona nei campi) e premi **Login**.

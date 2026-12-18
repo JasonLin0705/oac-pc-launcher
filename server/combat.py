@@ -25,6 +25,7 @@ import struct
 import time
 
 import characters
+import auras
 import equipment
 from common import log
 
@@ -35,6 +36,7 @@ CORPSE_S, RESPAWN_S = 15, 20
 LOOT_TEST = os.environ.get("OAC_LOOT_TEST") == "1"
 TEST_DMG = float(os.environ.get("OAC_TEST_DMG", "1"))   # tests: damage multiplier of the hero
 MOB_TEST_DMG = float(os.environ.get("OAC_TEST_MOB_DMG", "1"))   # tests: damage multiplier of monsters
+TEST_AURA = int(os.environ.get("OAC_TEST_AURA", "0"))   # tests: every cast also applies this spell's auras
 
 
 def melee_hit(attacker, victim, dmg, crit=False):
@@ -94,11 +96,13 @@ class Combat:
         self.aggro = {}          # creature guid -> its attack task
         self.last_hit = 0.0      # when a monster last hit the hero
         self.regen_task = asyncio.ensure_future(self.regen_loop())
+        self.auras = auras.Auras(s)
 
     def close(self):
         for t in [self.task, self.regen_task, *self.aggro.values()]:
             if t is not None and not t.done():
                 t.cancel()
+        self.auras.stop()
 
     # ------------------------------------------------------------------ the hero's life
     @property
@@ -155,6 +159,8 @@ class Combat:
                 await asyncio.sleep(max(cr.attack_ms, 800) / 1000)
                 if cr.dead or cr.hp <= 0 or self.dead:
                     break
+                if getattr(cr, "disabled_until", 0) > time.monotonic():
+                    continue          # stunned / asleep / feared (auras.py)
                 if self.in_range(cr, AGGRO_RANGE):
                     away = 0
                     self.monster_hit(cr)
@@ -176,7 +182,7 @@ class Combat:
         crit = random.random() < 0.05
         if crit:
             dmg = int(dmg * 1.5)
-        dmg = min(dmg, self.hp)
+        dmg = min(self.auras.absorb(dmg), self.hp)
         self.last_hit = time.monotonic()
         self.s.send(0x13e, melee_hit(cr.guid, self.hero_guid(), dmg, crit), quiet=True)
         self.set_hp(self.hp - dmg)
@@ -322,8 +328,16 @@ class Combat:
             cr = self.nearest_enemy()     # no target: the nearest monster (as the client's auto target)
         tgt = target_struct(cr.guid, cr.pos) if cr else target_struct(self.hero_guid(), tuple(self.hero["pos"]))
         self.s.send(0x24b, struct.pack("<QIIf", self.hero_guid(), spell, 0, 0.0) + tgt + b"\0")
+        level = self.hero.get("level", 1)
+        spell = TEST_AURA or spell
         if cr is not None and cr.hp > 0:
             self.target = cr.guid
             if self.in_range(cr, 6.0):
                 self.hit(cr, int(self.damage() * 1.5), crit=True)
+                if cr.hp > 0:
+                    self.auras.apply(spell, cr, level)
+                else:
+                    self.auras.apply(spell, None, level)
             self.start_auto(cr.guid)
+        else:
+            self.auras.apply(spell, None, level)      # spells on the hero (heal over time, shield)

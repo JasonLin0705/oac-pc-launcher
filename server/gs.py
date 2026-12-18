@@ -23,6 +23,7 @@ import loot
 import equipment
 import usable
 import merchants
+import chat
 import teleport
 from common import CERT, KEY, hexdump, log
 
@@ -116,6 +117,7 @@ class Session:
         cb = getattr(self, "combat", None)
         if cb is not None:
             cb.close()
+        chat.leave(self)
         c = getattr(self, "hero", None)
         if c is not None and "pos" in c:
             characters.update(c["id"], pos=c["pos"], facing=c.get("facing", 0.0))
@@ -330,6 +332,7 @@ def on_load_map_finish(s, p):
     asyncio.get_running_loop().call_later(6, lambda: s.send(0x246, skills.spell_init(c)))
     s.creatures = {}
     refresh_view(s)
+    chat.join(s)
     teleport.on_loaded(s)      # after a teleport to another map
 
 
@@ -507,6 +510,18 @@ def on_quest_talk(s, p):
     pass
 
 
+@handler(0x22f)
+def on_travel_ask(s, p):
+    if getattr(s, "hero", None) is not None and len(p) >= 8:
+        teleport.on_ask(s, *struct.unpack_from("<II", p))
+
+
+@handler(0x231)
+def on_travel_go(s, p):
+    if getattr(s, "hero", None) is not None and len(p) >= 8:
+        teleport.on_confirm(s, *struct.unpack_from("<II", p))
+
+
 @handler(0x242)
 def on_bar_button(s, p):
     """C->S 0x242: u32 button, u32 spell, u8, u16 (a spell dragged on the bar)."""
@@ -624,6 +639,30 @@ def on_sort_bag(s, p):
     """C->S 0x32b: u8 1 (sort button of the Bag window)."""
     if getattr(s, "hero", None) is not None:
         items.sort_bag(s)
+
+
+@handler(0x420)
+def on_chat(s, p):
+    chat.on_chat(s, p)
+
+
+@handler(0x516)
+def on_npc_talk(s, p):
+    """C->S 0x516 u64 npc: the speech-bubble button (talk to the targeted NPC)."""
+    cr = getattr(s, "creatures", {}).get(struct.unpack_from("<Q", p)[0]) if len(p) >= 8 else None
+    if cr is not None:
+        teleport.on_talk(s, cr)
+
+
+@handler(0x518)
+def on_npc_script(s, p):
+    """C->S 0x518 u64 npc, u32 script, u32: an action option of an NPC dialog menu."""
+    if len(p) < 12:
+        return
+    npc, script = struct.unpack_from("<QI", p)
+    cr = getattr(s, "creatures", {}).get(npc)
+    if cr is not None:
+        teleport.on_menu_script(s, cr, script)
 
 
 @handler(0x501)

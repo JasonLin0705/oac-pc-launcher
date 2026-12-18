@@ -1,0 +1,103 @@
+"""Chat between the players in the world (client 4.2.5; same layout as 1.3 0x400/0x401).
+
+  C->S 0x420 (0x5963ac, DlgChatControl 0x3b4444)  u32 channel, u64 target, str message, str name of
+             the addressee (whisper). str = u16 length + UTF-8 bytes.
+  S->C 0x421 (0x55bf30)  u64 sender, [str name if the sender is a player (0x20a); u32 entry if a
+             creature (0x40a)], u64 addressee, [same], u32 channel (0..15), str message,
+             channels 5 and 12: str + u32; channel 6: u32.
+Our rules: Say to players within 40 m, Yell and Local to the whole map, Global to everybody, Team and
+Guild (not done) only to oneself.
+"""
+import struct
+
+from common import log
+
+ONLINE = {}          # character id -> session (players in the world)
+SAY, YELL, TEAM, GUILD, LOCAL, GLOBAL = 0, 1, 2, 3, 5, 6
+SAY_RANGE = 40.0
+MESSAGE = 0x421
+
+
+def pstr(s):
+    b = s.encode("utf-8")
+    return struct.pack("<H", len(b)) + b
+
+
+def rstr(p, o):
+    n = struct.unpack_from("<H", p, o)[0]
+    return p[o + 2:o + 2 + n].decode("utf-8", "replace"), o + 2 + n
+
+
+def join(s):
+    ONLINE[s.hero["id"]] = s
+    log(f"GS online: {', '.join(x.hero['name'] for x in ONLINE.values())}")
+
+
+def leave(s):
+    c = getattr(s, "hero", None)
+    if c and ONLINE.get(c["id"]) is s:
+        del ONLINE[c["id"]]
+
+
+def by_name(name):
+    name = name.lower()
+    return next((x for x in ONLINE.values() if x.hero["name"].lower() == name), None)
+
+
+def message(sender, channel, text, target=None):
+    d = struct.pack("<Q", sender.hero_guid) + pstr(sender.hero["name"])
+    if target is not None:
+        d += struct.pack("<Q", target.hero_guid) + pstr(target.hero["name"])
+    else:
+        d += struct.pack("<Q", 0)
+    d += struct.pack("<I", channel) + pstr(text)
+    if channel in (5, 12):
+        d += pstr("") + struct.pack("<I", 0)
+    elif channel == 6:
+        d += struct.pack("<I", 0)
+    return d
+
+
+def system(s, text):
+    """A line from nobody (u64 0) on the Say channel."""
+    s.send(MESSAGE, struct.pack("<QQI", 0, 0, SAY) + pstr(text))
+
+
+def listeners(s, channel):
+    me = s.hero
+    out = []
+    for x in list(ONLINE.values()):
+        c = x.hero
+        if channel == GLOBAL or x is s:
+            out.append(x)
+        elif channel in (TEAM, GUILD) or c.get("map", 1) != me.get("map", 1):
+            continue
+        elif channel == SAY:
+            a, b = c.get("pos", [0, 0, 0]), me.get("pos", [0, 0, 0])
+            if (a[0] - b[0]) ** 2 + (a[2] - b[2]) ** 2 <= SAY_RANGE ** 2:
+                out.append(x)
+        else:
+            out.append(x)
+    return out
+
+
+def on_chat(s, p):
+    if len(p) < 14 or not getattr(s, "hero", None):
+        return
+    channel, _target = struct.unpack_from("<IQ", p)
+    text, o = rstr(p, 12)
+    to = rstr(p, o)[0] if o + 2 <= len(p) else ""
+    log(f"GS chat [{channel}] {s.hero['name']}{' -> ' + to if to else ''}: {text}")
+    if to:
+        other = by_name(to)
+        if other is None:
+            system(s, f"{to} is not online.")
+            return
+        pkt = message(s, channel, text, other)
+        other.send(MESSAGE, pkt)
+        if other is not s:
+            s.send(MESSAGE, pkt)
+        return
+    pkt = message(s, channel, text)
+    for x in listeners(s, channel):
+        x.send(MESSAGE, pkt)

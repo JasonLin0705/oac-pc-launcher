@@ -1,0 +1,147 @@
+"""Effects over time of the hero's spells (spell_effect col 6 = 1: aura), as in the 1.3 server.
+
+Duration = spell_new col 31 (ms), tick interval = col 32 (ms, 2000 if missing). Handled effects (by
+description, spell_effect col 22):
+  on the target creature   "Periodic Damage" (base x (1 + 5% x level) each tick),
+                           Stun / Sleep / Fear (the creature does not attack for the duration)
+  on the hero              "Periodic Health" (base x (1 + 10% x level) each tick),
+                           "Energy Field" (shield: absorbs base x (1 + 10% x level) damage),
+                           Modifier / Modify ... (only the icon for now)
+Icons (4.2.5):
+  S->C 0x2b6 AURA_ADD (0x557d70 -> 0x3053c0)  u64 unit, u64 caster, u32 spell, u32 0, u32 ms,
+             u32 0, u8 0, u32 1, u32 0   (1.3 0x291 plus a last u32)
+  S->C 0x2b8 AURA_REMOVE (0x557e70)  u64 caster, u64 unit, u32 spell, u32 0   (1.3 0x293)
+"""
+import asyncio
+import struct
+import time
+
+import tables
+from common import log
+
+SPELLS = {r[0]: r for r in tables.load("spell_new")[1]}
+EFFECTS = {r[0]: r for r in tables.load("spell_effect")[1]}
+AURA_ADD, AURA_REMOVE = 0x2b6, 0x2b8
+
+
+def aura_effects(spell):
+    r = SPELLS.get(spell)
+    return [EFFECTS[e] for e in (r[33:38] if r else []) if e in EFFECTS and EFFECTS[e][6] == 1]
+
+
+def kind(desc):
+    d = str(desc).lower()
+    if d.startswith("periodic damage"):
+        return "dot"
+    if d.startswith("periodic health"):
+        return "hot"
+    if d.startswith("energy field"):
+        return "shield"
+    if d.startswith(("stun", "sleep", "fear")):
+        return "disable"
+    if d.startswith(("modifier", "modify")):
+        return "buff"        # stats not changed yet: only the icon
+    return None
+
+
+class Auras:
+    def __init__(self, s):
+        self.s = s
+        self.shield = 0
+        self.shield_spell = None
+        self.tasks = []
+
+    def show(self, unit, spell, ms):
+        self.s.send(AURA_ADD, struct.pack("<QQIIIIBII", unit, self.s.hero_guid, spell, 0, int(ms), 0, 0, 1, 0))
+
+    def hide(self, unit, spell):
+        self.s.send(AURA_REMOVE, struct.pack("<QQII", self.s.hero_guid, unit, spell, 0))
+
+    def apply(self, spell, cr, level):
+        """Effects over time of a spell that just landed (cr = its target, if any)."""
+        r = SPELLS.get(spell)
+        if r is None or r[31] <= 0:
+            return
+        dur = r[31]
+        interval = (r[32] or 2000) / 1000
+        on_hero = on_cr = False
+        for e in aura_effects(spell):
+            k, base = kind(e[22]), e[9]
+            if k == "dot" and cr is not None and base > 0:
+                self.spawn(self.dot(cr, spell, int(base * (1 + 0.05 * level)), interval, dur / 1000))
+                on_cr = True
+            elif k == "disable" and cr is not None:
+                cr.disabled_until = time.monotonic() + dur / 1000
+                on_cr = True
+                log(f"GS   {r[3]}: creature {cr.guid & 0xffffffff} stunned for {dur / 1000:.0f} s")
+            elif k == "hot" and base > 0:
+                self.spawn(self.hot(spell, int(base * (1 + 0.1 * level)), interval, dur / 1000))
+                on_hero = True
+            elif k == "buff":
+                on_hero = True
+            elif k == "shield" and base > 0:
+                self.shield, self.shield_spell = int(base * (1 + 0.1 * level)), spell
+                self.spawn(self.expire_shield(spell, dur / 1000))
+                on_hero = True
+                log(f"GS   {r[3]}: shield of {self.shield}")
+        if on_hero:
+            self.show(self.s.hero_guid, spell, dur)
+        if on_cr:
+            self.show(cr.guid, spell, dur)
+            self.spawn(self.hide_later(cr, spell, dur / 1000))
+
+    def spawn(self, coro):
+        self.tasks = [t for t in self.tasks if not t.done()]
+        self.tasks.append(asyncio.ensure_future(coro))
+
+    async def hide_later(self, cr, spell, secs):
+        await asyncio.sleep(secs)
+        if not cr.dead:
+            self.hide(cr.guid, spell)
+
+    async def dot(self, cr, spell, per_tick, interval, secs):
+        try:
+            for _ in range(max(1, int(secs / interval))):
+                await asyncio.sleep(interval)
+                if cr.dead or cr.hp <= 0 or cr.guid not in getattr(self.s, "creatures", {}):
+                    return
+                self.s.combat.hit(cr, per_tick)
+        except asyncio.CancelledError:
+            pass
+
+    async def hot(self, spell, per_tick, interval, secs):
+        cb = self.s.combat
+        try:
+            for _ in range(max(1, int(secs / interval))):
+                await asyncio.sleep(interval)
+                if cb.dead:
+                    return
+                cb.heal(per_tick)
+            self.hide(self.s.hero_guid, spell)
+        except asyncio.CancelledError:
+            pass
+
+    async def expire_shield(self, spell, secs):
+        await asyncio.sleep(secs)
+        if self.shield_spell == spell:
+            self.drop_shield()
+
+    def drop_shield(self):
+        if self.shield_spell:
+            self.hide(self.s.hero_guid, self.shield_spell)
+        self.shield, self.shield_spell = 0, None
+
+    def absorb(self, dmg):
+        """Damage to the hero left after the shield."""
+        if self.shield <= 0:
+            return dmg
+        taken = min(self.shield, dmg)
+        self.shield -= taken
+        if self.shield <= 0:
+            self.drop_shield()
+        return dmg - taken
+
+    def stop(self):
+        for t in self.tasks:
+            t.cancel()
+        self.tasks = []
