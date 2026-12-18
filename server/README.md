@@ -42,6 +42,7 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `mounts.py` | cavalcature: permesso della razza, oggetti "Bond" che le insegnano, Use nella scheda Mount per salire/scendere (+velocità) |
 | `wildmounts.py` | cavalcature selvatiche ("Trappable Mount"): una per mappa, varianti rare annunciate in chat, camminano nel loro giro; la "Capture Trap" le cattura e mette il Bond nello zaino |
 | `bosses.py` | boss: fasi a soglie di vita (rinforzi, rabbia), abilità con barra di lancio da schivare, veleni, grida in chat |
+| `crafting.py` | mestieri (Garment, Leather, Foundry): manuali che insegnano mestiere e ricette, "Produce" con materiali e barra di lancio, punti e grado nella pagina del mestiere |
 | `currency.py` | Hero Emblems (campo 80): 2 per quest, 5% per mostro; pagano gli ultimi gradini dello zaino |
 | `stats.py` | scheda Attributi del personaggio (attributi per classe/livello + equipaggiamento, danni, armatura) |
 | `storage.py` | acquisto di caselle dello zaino (casella "+6 slots" nello zaino) |
@@ -55,7 +56,7 @@ Il client oggi arriva a: Termini d'uso → login → selezione del personaggio �
 combatte, si raccoglie il bottino, si equipaggia, si usano le pozioni, si compra e vende dai mercanti
 (Barbara al villaggio), si muore e si rinasce sul posto o al cimitero.
 
-Non ancora: banca (il client 4.2.5 non ha la finestra), posta, dungeon, crafting; gli effetti dei
+Non ancora: banca (il client 4.2.5 non ha la finestra), posta, dungeon; gli effetti dei
 talenti sulle abilità.
 I teletrasportatori dei villaggi funzionano: fumetto giallo accanto al ritratto dell'NPC → "Yes".
 

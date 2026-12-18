@@ -18,6 +18,7 @@ import tables
 import skills
 import world
 import combat
+import crafting
 import currency
 import power
 import quests
@@ -203,7 +204,7 @@ def hero_fields(c):
     f[19], f[20], f[21], f[22] = fbits(6.0), fbits(0.0), fbits(6.0), fbits(0.0)
     f[combat.XP], f[combat.XP_NEXT] = c.get("xp", 0), combat.xp_next(f[3])
     f[loot.MONEY] = c.get("money", 0)
-    for k, v in currency.hero_fields(c).items():
+    for k, v in list(currency.hero_fields(c).items()) + list(crafting.fields(c).items()):
         f[k] = v
     for k, v in equipment.look_fields(c).items():
         f[k] = v
@@ -236,7 +237,7 @@ def hero_data(c):
     d += struct.pack("<61I", *f[32:93])
     d += struct.pack("<23I", *(f[i] for i in HERO_EXTRA))
     d += struct.pack("<II", 0, f[6])
-    d += bytes(STATS_LEN)
+    d += stats.packet(c) + bytes(STATS_LEN - stats.N * 4)   # Attributes tab, then 3 empty lists
     d += items.bag_block(c)
     d += quests.hero_block(c) + struct.pack("<I", 0) + bytes(8)
     return d
@@ -347,10 +348,14 @@ def on_load_map_finish(s, p):
     chat.join(s)
     wildmounts.start(s)
     teleport.on_loaded(s)      # after a teleport to another map
+    cf = crafting.fields(c)       # the profession page reads them only from updates
+    if cf:
+        asyncio.get_running_loop().call_later(7, lambda: s.send(0x9e, combat.value_update(s.hero_guid, cf)))
     probe = os.environ.get("OAC_TEST_FIELDS")          # tests: "lo-hi" hero fields = 1000 + index
     if probe:
-        lo, hi = map(int, probe.split("-"))
-        f = {i: 1000 + i for i in range(lo, hi + 1) if i != 59}
+        lo, hi = map(int, probe.split("-")[:2])
+        mul = int(os.environ.get("OAC_TEST_FIELDS_MUL", "0"))   # i * mul instead of 1000 + i
+        f = {i: (i * mul if mul else 1000 + i) for i in range(lo, hi + 1) if i != 59}
         asyncio.get_running_loop().call_later(8, lambda: s.send(0x9e, combat.value_update(s.hero_guid, f)))
 
 
@@ -390,6 +395,8 @@ def on_move(s, p, moving):
     if all(math.isfinite(v) for v in (x, y, z, o)):
         c["pos"], c["facing"] = [x, y, z], o
         refresh_view(s)
+        if getattr(s, "crafting", None):
+            s.crafting.on_move()
         if not moving:
             characters.update(c["id"], pos=c["pos"], facing=o)
 
@@ -590,7 +597,7 @@ def on_cast(s, p):
         return
     spell, tgt = struct.unpack_from("<IQ", p)
     log(f"GS lancio {skills.name(spell)} ({spell}) su {tgt:#x}")
-    if mounts.of(s).on_cast(spell):
+    if mounts.of(s).on_cast(spell) or crafting.of(s).on_cast(spell):
         return
     mounts.of(s).dismount("spell cast")
     fight(s).cast(spell, tgt)

@@ -106,7 +106,19 @@ def can_learn(c, spell):
         if not r[3].startswith(PERMITS.get(race, (0, "?"))[1]):
             log(f"GS {r[3]}: not the riding skill of the hero's race")
             return False
+    import crafting
+    if r[1] in crafting.SKILLSETS or spell in crafting.RECIPES:
+        return True                     # professions and recipes (crafting.py)
     return r[1] in (SKILLSET_MOUNT, SKILLSET_RIDING)
+
+
+def learn_spells_of(entry):
+    """All the spells an item teaches ("Learn Spell" effects; a profession handbook teaches the
+    profession and its first recipe)."""
+    r = ITEMS.get(entry)
+    if r is None:
+        return []
+    return [e[11] for e in _effects(r[58]) if str(e[22]).startswith("Learn Spell") and e[11] in SPELLS]
 
 
 def has_required(c, entry):
@@ -123,23 +135,35 @@ def has_required(c, entry):
     return req in have
 
 
-def learn(s, spell, entry=0):
-    """An item taught a spell: saved, and the spell list sent again."""
+def learn(s, spells, entry=0):
+    """An item taught spells: saved, and the spell list sent again. True if one was learned."""
     import chat
     import skills
     c = s.hero
+    if isinstance(spells, int):
+        spells = [spells]
     if entry and not has_required(c, entry):
         req = SPELLS[ITEMS[entry][19]][3]
-        log(f"GS {SPELLS[spell][3]}: {req} is needed")
+        log(f"GS {items_name(entry)}: {req} is needed")
         chat.system(s, f"You need {req} first.")
         return False
-    if not can_learn(c, spell):
+    new = [x for x in spells if can_learn(c, x)]
+    if not new:
         return False
-    c["learned"] = learned(c) + [spell]
+    c["learned"] = learned(c) + new
     characters.update(c["id"], learned=c["learned"])
     s.send(0x246, skills.spell_init(c))
-    log(f"GS learned {SPELLS[spell][3]} ({spell})")
+    import combat
+    import crafting
+    if crafting.fields(c):
+        s.send(0x9e, combat.value_update(s.hero_guid, crafting.fields(c)))
+    log("GS learned " + ", ".join(f"{SPELLS[x][3]} ({x})" for x in new))
     return True
+
+
+def items_name(entry):
+    import items
+    return items.name(entry)
 
 
 class Mounts:

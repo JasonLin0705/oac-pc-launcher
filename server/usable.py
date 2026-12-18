@@ -43,7 +43,7 @@ def use(s, fight, pos, item_id, target=0):
         log(f"GS use: item {item_id:#x} not at {pos}")
         return
     import mounts
-    teach = mounts.learn_spell_of(it["entry"]) if items.ITEMS.get(it["entry"], [0] * 60)[59] == ON_USE else None
+    teach = mounts.learn_spells_of(it["entry"]) if items.ITEMS.get(it["entry"], [0] * 60)[59] == ON_USE else None
     if teach:
         if mounts.learn(s, teach, it["entry"]):
             items.take(s, it, 1)
