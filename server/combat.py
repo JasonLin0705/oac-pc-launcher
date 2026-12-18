@@ -294,6 +294,8 @@ class Combat:
             loot.of(self.s).forget(cr.guid)
             self.s.send(0x9d, struct.pack("<Q", cr.guid))
             self.s.creatures.pop(cr.guid, None)
+            if getattr(cr, "temp", False):
+                return                      # wild mount: wildmounts.py brings a new one
             await asyncio.sleep(RESPAWN_S)
             cr.hp, cr.dead = cr.max_hp, False
             cr.pos = cr.home

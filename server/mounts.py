@@ -5,11 +5,15 @@ How it works in the game:
      "<race>'s Riding Permission" (skillset 102: 6995 humans, 6996 elves, 6997 orcs, 6998 undead,
      7393 Mendel). Only the permit of the hero's own race can be learned.
   2. Bond: "Bond: X" items (class 14/0) cast "Learn X": effect "Learn Spell", misc = the mount's spell
-     (skillset 101, Spells -> Mount tab).
+     (skillset 101, Spells -> Mount tab). items col 19 = spell needed first (the riding skill of the
+     race, "Human's Riding Skill I" from item 7461, ...).
   3. Summon: casting the mount spell (needs the permit of the hero's race; horses for humans, deer
      for elves, lions for orcs, dogs for undead, chinchillas for Mendel; the rest for everybody).
      Effect "MOUNT: <base..., misc: model" misc = mountprototype, "MOUNT: Speedup" base = % speed.
   Casting it again, attacking or dying gets the hero off.
+
+  Catching: a "Capture Trap" (effect "Capture mount", base = % chance) used on a wild mount
+  ("Trappable Mount", wildmounts.py) puts its bond item in the bag.
 
 Packets (4.2.5):
   S->C 0x900 (0x54f054 -> 0x306824)  u64 unit, u32 mountprototype, 4 x u32 0   on the mount
@@ -18,6 +22,7 @@ Packets (4.2.5):
   hero field 20 (S->C 0x9e) = extra speed (float; speed = 6 x (1 + field))
   learned spells: the whole spell list again (0x246)
 """
+import os
 import struct
 
 import characters
@@ -104,10 +109,30 @@ def can_learn(c, spell):
     return r[1] in (SKILLSET_MOUNT, SKILLSET_RIDING)
 
 
-def learn(s, spell):
+def has_required(c, entry):
+    """items col 19: spell needed to use the item (e.g. "Human's Riding Skill I" for a horse's bond;
+    "Any one of Riding Skill I": the riding skill I of any race)."""
+    req = ITEMS.get(entry, [0] * 20)[19]
+    if not req or req not in SPELLS:
+        return True
+    have = learned(c)
+    name = SPELLS[req][3]
+    if name.startswith("Any one of "):
+        rank = name[len("Any one of "):]
+        return any(SPELLS[x][3].endswith(rank) for x in have)
+    return req in have
+
+
+def learn(s, spell, entry=0):
     """An item taught a spell: saved, and the spell list sent again."""
+    import chat
     import skills
     c = s.hero
+    if entry and not has_required(c, entry):
+        req = SPELLS[ITEMS[entry][19]][3]
+        log(f"GS {SPELLS[spell][3]}: {req} is needed")
+        chat.system(s, f"You need {req} first.")
+        return False
     if not can_learn(c, spell):
         return False
     c["learned"] = learned(c) + [spell]
@@ -165,3 +190,48 @@ def of(s):
     if getattr(s, "mounts", None) is None:
         s.mounts = Mounts(s)
     return s.mounts
+
+
+PROTO_SPELL = {p: s for s, (p, _) in MOUNT_SPELLS.items()}      # mountprototype (= creature) -> spell
+BOND_ITEM = {}                                                  # mount spell -> "Bond" item
+for _iid in sorted(ITEMS):
+    _sp = learn_spell_of(_iid)
+    if _sp in MOUNT_SPELLS and ITEMS[_iid][59] == 1:
+        BOND_ITEM.setdefault(_sp, _iid)
+CAPTURE_RANGE = 25.0
+
+
+def capture(s, target, chance):
+    """Trap ("Capture mount", base = % chance) used on target. False: not usable (the trap stays)."""
+    import random
+    import wildmounts
+    cr = s.creatures.get(target) if target else None
+    if cr is None or cr.dead or cr.entry not in PROTO_SPELL or getattr(cr, "captured", False):
+        log(f"GS trap: the target ({target:#x}) is not a mount that can be caught")
+        return False
+    hx, _, hz = s.hero.get("pos", [0, 0, 0])
+    if (cr.pos[0] - hx) ** 2 + (cr.pos[2] - hz) ** 2 > CAPTURE_RANGE ** 2:
+        log("GS trap: the mount is too far")
+        return False
+    spell = PROTO_SPELL[cr.entry]
+    bond = BOND_ITEM.get(spell)
+    if bond is None:
+        log(f"GS trap: no bond item for {SPELLS[spell][3]}")
+        return False
+    chance = int(os.environ.get("OAC_TEST_CAPTURE", chance))    # tests: forced % chance
+    import items
+    if items.free_slot(s.hero) is None:
+        log("GS trap: the bag is full")
+        return False
+    roll = random.randint(1, 100)
+    if roll > chance:
+        log(f"GS trap: {SPELLS[spell][3]} got away ({roll} > {chance}%)")
+        return True
+    # the 4.2.5 client does not let us loot the friendly mount (1.3: it lay there, sparkling), so
+    # the bond goes straight to the bag and the mount goes away
+    items.give(s, bond)
+    wildmounts.on_captured(cr)
+    import chat
+    chat.system(s, f"You caught a {SPELLS[spell][3]}! Use the bond in your bag to learn it.")
+    log(f"GS trap: caught {SPELLS[spell][3]} ({roll} <= {chance}%), bond item {bond}")
+    return True

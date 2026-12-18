@@ -25,6 +25,7 @@ import equipment
 import usable
 import merchants
 import mounts
+import wildmounts
 import objects
 import chat
 import talents
@@ -338,6 +339,7 @@ def on_load_map_finish(s, p):
     s.objects = set()
     refresh_view(s)
     chat.join(s)
+    wildmounts.start(s)
     teleport.on_loaded(s)      # after a teleport to another map
 
 

@@ -20,6 +20,7 @@ SPELLS = {r[0]: r for r in tables.load("spell_new")[1]}
 EFFECTS = {r[0]: r for r in tables.load("spell_effect")[1]}
 ON_USE = 1
 HANDLED = ("Health", "Health by PCT", "Power Recover")
+CAPTURE = "Capture mount"      # traps: base = % chance, on the targeted wild mount (mounts.capture)
 
 
 def effects(spell):
@@ -34,7 +35,7 @@ def item_effects(entry):
     return effects(r[58])
 
 
-def use(s, fight, pos, item_id):
+def use(s, fight, pos, item_id, target=0):
     """fight: the session's combat.Combat (the hero's life)."""
     c = s.hero
     it = next((x for x in items.bag(c) if items.guid(x) == item_id), None)
@@ -44,7 +45,12 @@ def use(s, fight, pos, item_id):
     import mounts
     teach = mounts.learn_spell_of(it["entry"]) if items.ITEMS.get(it["entry"], [0] * 60)[59] == ON_USE else None
     if teach:
-        if mounts.learn(s, teach):
+        if mounts.learn(s, teach, it["entry"]):
+            items.take(s, it, 1)
+        return
+    trap = [e for e in item_effects(it["entry"]) if e[22] == CAPTURE]
+    if trap:
+        if mounts.capture(s, target, trap[0][9]):
             items.take(s, it, 1)
         return
     effs = [e for e in item_effects(it["entry"]) if e[22] in HANDLED]
@@ -63,5 +69,7 @@ def use(s, fight, pos, item_id):
 
 
 def parse(p):
+    """u32 position, u64 item, target (0x33b090: u32, u64 guid, ...)"""
     pos, item = struct.unpack_from("<IQ", p)
-    return pos, item
+    target = struct.unpack_from("<Q", p, 16)[0] if len(p) >= 24 else 0
+    return pos, item, target
