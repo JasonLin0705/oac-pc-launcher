@@ -22,6 +22,7 @@ import items
 import loot
 import equipment
 import usable
+import merchants
 from common import CERT, KEY, hexdump, log
 
 GS_PORT = 9001
@@ -298,6 +299,7 @@ def on_char_login(s, p):
         s.send(0x44, struct.pack("<I", 0x4002))
         return
     s.hero = c
+    s.hero_guid = guid(c)
     m, (x, y, z) = c.get("map", 1), c.get("pos", (0.0, 0.0, 0.0))
     log(f"GS login personaggio {c['name']!r} id={cid} mappa={m} pos={x:.1f},{y:.1f},{z:.1f}")
     # 0x44 (libGame 0x54cb68): u32 esito (0x4001 ok, 0x4008 coda), u64 id, u16 mappa, 3 float posizione,
@@ -498,6 +500,16 @@ def on_quest_talk(s, p):
     pass
 
 
+@handler(0x242)
+def on_bar_button(s, p):
+    """C->S 0x242: u32 button, u32 spell, u8, u16 (a spell dragged on the bar)."""
+    if getattr(s, "hero", None) is None or len(p) < 8:
+        return
+    button, spell = struct.unpack_from("<II", p)
+    if skills.set_button(s.hero, button, spell):
+        log(f"GS bar: button {button + 1} = {skills.name(spell) if spell else '-'}")
+
+
 @handler(0x247)
 def on_cast(s, p):
     """C->S 0x247: u32 abilita', u64 bersaglio."""
@@ -572,6 +584,39 @@ def on_item_equip(s, p):
         return
     src, item, flag, target = struct.unpack_from("<IQBI", p)
     gear(s).on_equip(src, item, flag, target)
+
+
+@handler(0x325)
+def on_merchant(s, p):
+    """C->S 0x325 (0x592ef0): u64 npc. Sent by the interact code (0x2d4264) for an NPC whose
+    creature proto has flag 0x100 (+0x658): answer with the goods list."""
+    cr = getattr(s, "creatures", {}).get(struct.unpack_from("<Q", p)[0]) if len(p) >= 8 else None
+    if cr is not None and merchants.is_merchant(cr.entry):
+        merchants.of(s).open(cr)
+
+
+@handler(0x326)
+def on_buy(s, p):
+    """C->S 0x326: u64 npc, u32 0, u32 position in the tab, u32 entry, u32 quantity."""
+    if getattr(s, "hero", None) is None or len(p) < 24:
+        return
+    npc, _, pos, entry, n = struct.unpack_from("<QIIII", p)
+    merchants.of(s).on_buy(npc, pos, entry, n)
+
+
+@handler(0x328)
+def on_sell(s, p):
+    """C->S 0x328: u64 npc, u32 bag position, u64 item."""
+    if getattr(s, "hero", None) is None or len(p) < 20:
+        return
+    merchants.of(s).on_sell(*struct.unpack_from("<QIQ", p))
+
+
+@handler(0x32b)
+def on_sort_bag(s, p):
+    """C->S 0x32b: u8 1 (sort button of the Bag window)."""
+    if getattr(s, "hero", None) is not None:
+        items.sort_bag(s)
 
 
 @handler(0x501)

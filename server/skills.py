@@ -77,3 +77,18 @@ def spell_init(c):
     d += b"".join(struct.pack("<IBH", x, 0, 0) for x in bar(c))
     d += struct.pack("<IBH", 0, 0, 0) * 49
     return d
+
+
+def set_button(c, button, spell):
+    """C->S 0x242 (0x59a558, from the spell book 0x368xxx): u32 button 0..5, u32 spell (0 = empty),
+    u8, u16. The bar is saved and sent back at login (spell_init)."""
+    if not 0 <= button < 6 or (spell and spell not in SPELLS):
+        return False
+    slots = bar(c)
+    if spell:   # a spell sits on one button only
+        slots = [0 if x == spell else x for x in slots]
+    slots[button] = spell
+    c["slots"] = slots
+    import characters
+    characters.update(c["id"], slots=slots)
+    return True

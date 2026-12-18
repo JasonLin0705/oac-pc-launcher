@@ -80,8 +80,16 @@ def send_count(s, it):
     s.send(0x9e, struct.pack("<QII", guid(it), 4, 1 << 3) + struct.pack("<I", it.get("count", 1)))
 
 
+def refresh(s):
+    """S->C 0x32c u8, u8 1 (0x55b614): the Bag window redraws (0x408b68) and the shop's Sell grid
+    follows (event 0x18). Needed after items leave the bag (sell, sort)."""
+    s.send(0x32c, bytes([1, 1]))
+
+
 def remove_item(s, it):
-    s.send(0x9d, struct.pack("<Q", guid(it)))
+    """S->C 0x9c (0x55492c) u64 item: for type 4 the client takes the item out of the hero's
+    container (0x2ddc3c) and redraws (hero vfunc +0x3b8). 0x9d (remove object) ignores items."""
+    s.send(0x9c, struct.pack("<Q", guid(it)))
 
 
 def give(s, entry, count=1):
@@ -153,3 +161,53 @@ def send_bag(s, c):
     hero's bag (0x5546d0 -> 0x2ddb78 -> 0x2dd7dc)."""
     for it in bag(c):
         s.send(0x94, struct.pack("<Q", guid(it)) + data(it))
+
+
+def sort_key(it):
+    """Bag order of the sort button: equipment, then usable items, materials, the rest; inside a
+    group by quality (best first), then entry."""
+    r = ITEMS.get(it["entry"])
+    cls = r[C_CLASS] if r else 99
+    group = {2: 0, 4: 0, 0: 1, 6: 2}.get(cls, 3)
+    return (group, -(r[C_QUALITY] if r else 0), it["entry"], -it.get("count", 1))
+
+
+def sort_bag(s):
+    """C->S 0x32b (0x5934f8, u8 1) = the sort button of the Bag window. Partial stacks are merged
+    (new counts with 0x9e, emptied stacks dropped with 0x321), then every item is moved to its cell
+    with S->C 0x312 (the client swaps it with the item already there)."""
+    c = s.hero
+    cells = list(bag_range(c))
+    inside = [it for it in bag(c) if it["slot"] in cells]
+    for it in sorted(inside, key=sort_key):
+        stack = ITEMS[it["entry"]][C_STACK] or 1
+        for other in inside:
+            if it.get("count", 1) >= stack or it.get("count", 1) <= 0:
+                break
+            if other is it or other["entry"] != it["entry"] or other.get("count", 1) <= 0:
+                continue
+            move = min(stack - it.get("count", 1), other.get("count", 1))
+            it["count"] = it.get("count", 1) + move
+            other["count"] = other.get("count", 1) - move
+    for it in inside:
+        if it.get("count", 1) <= 0:
+            remove_item(s, it)
+            c["bag"].remove(it)
+    inside = sorted((it for it in inside if it.get("count", 1) > 0), key=sort_key)
+    for it in inside:
+        send_count(s, it)
+    where = {it["slot"]: it for it in inside}
+    for cell, it in zip(cells, inside):
+        src = it["slot"]
+        if src == cell:
+            continue
+        other = where.get(cell)
+        s.send(0x312, struct.pack("<QII", guid(it), src, cell))
+        it["slot"], where[cell] = cell, it
+        if other is not None:
+            other["slot"], where[src] = src, other
+        else:
+            where.pop(src, None)
+    save(c)
+    refresh(s)
+    log(f"GS bag sorted: {len(inside)} items")
