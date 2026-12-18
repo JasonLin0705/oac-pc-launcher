@@ -95,6 +95,7 @@ class Combat:
         self.target = 0
         self.task = None
         self.aggro = {}          # creature guid -> its attack task
+        self.bosses = {}         # creature guid -> bosses.Fight
         self.last_hit = 0.0      # when a monster last hit the hero
         self.regen_task = asyncio.ensure_future(self.regen_loop())
         self.auras = auras.Auras(s)
@@ -155,8 +156,13 @@ class Combat:
         self.aggro[cr.guid] = asyncio.ensure_future(self.monster_loop(cr))
 
     async def monster_loop(self, cr):
+        import bosses
+        boss = None
         try:
             self.s.send(0x13a, struct.pack("<QQ", cr.guid, self.hero_guid()))
+            if bosses.is_boss(cr):
+                boss = self.bosses[cr.guid] = bosses.Fight(self, cr)
+                boss.start()
             away = 0
             while not cr.dead and cr.hp > 0 and not self.dead:
                 await asyncio.sleep(max(cr.attack_ms, 800) / 1000)
@@ -166,7 +172,9 @@ class Combat:
                     continue          # stunned / asleep / feared (auras.py)
                 if self.in_range(cr, AGGRO_RANGE):
                     away = 0
-                    self.monster_hit(cr)
+                    if boss is None or not await boss.turn():
+                        if self.in_range(cr, AGGRO_RANGE) and not self.dead and cr.hp > 0:
+                            self.monster_hit(cr)
                 else:
                     away += 1
                     if away >= 5:      # the hero ran away
@@ -177,6 +185,13 @@ class Combat:
             pass
         finally:
             self.aggro.pop(cr.guid, None)
+            if boss is not None and self.bosses.pop(cr.guid, None) is boss:
+                if cr.dead or cr.hp <= 0:
+                    boss.on_death()
+                else:
+                    if self.dead:
+                        boss.on_hero_died()
+                    boss.reset()
 
     def monster_hit(self, cr):
         lo, hi = cr.dmg
