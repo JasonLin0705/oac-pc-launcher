@@ -1,0 +1,101 @@
+"""Dungeon modes (Normal / Legend) and the weekly progress of Legend dungeons, ported from 1.3.
+
+In the client: menu, Team, "Dungeon" tab (DlgTeamSetting: btndungeonmodeleft/right, btndungeonsave).
+  C->S 0x690  u8 mode (0 Normal, 1 Legend) when saved (sender 0x597dc8; the client keeps it at
+              hero+0xa4c0)
+  S->C 0x691  u8 mode, u32 result (0x5652ac, as 1.3 0x70a): 0 = done; otherwise the choice goes back
+  S->C 0x692  u8 mode (0x56536c, as 1.3 0x70b): the mode at login
+  C->S 0x689  empty: "Reset All Dungeons" after its confirmation (nothing to reset here)
+
+Our rules (the real ones lived on Gameloft's server):
+- in Legend the dungeons (map_info col 2 = 2) use the legendary version of every monster
+  (creature_spawns col 35, level 60-62); Swamp Eye has its own map (15 -> 16);
+- every legendary boss killed counts 1 in the weekly progress (reset on Monday); at the limit the
+  legendary bosses drop no loot until the next week.
+"""
+import datetime
+import struct
+
+import characters
+import tables
+from common import log
+
+NORMAL, LEGEND = 0, 1
+MAP_INFO = {r[0]: r for r in tables.load("map_info")[1]}
+DUNGEON_MAPS = {m for m, r in MAP_INFO.items() if r[2] == 2 and m != 9}   # 9 = SandBox
+LEGEND_MAP = {15: 16}                    # dungeons with a separate legendary map
+WEEKLY_LIMIT = 20
+
+
+def week():
+    y, w, _ = datetime.date.today().isocalendar()
+    return f"{y}-{w}"
+
+
+def mode(c):
+    return c.get("dungeon_mode", NORMAL)
+
+
+def legend_here(c):
+    """Are the creatures of the current map the legendary ones (creature_spawns col 35)?"""
+    return mode(c) == LEGEND and c.get("map", 1) in DUNGEON_MAPS
+
+
+def done(c):
+    if c.get("legend_week") != week():
+        c["legend_week"], c["legend_done"] = week(), 0
+    return c.get("legend_done", 0)
+
+
+def target_map(c, map_id):
+    """The map to enter: in Legend Swamp Eye leads to its legendary map (and back in Normal)."""
+    if mode(c) == LEGEND:
+        return LEGEND_MAP.get(map_id, map_id)
+    back = {v: k for k, v in LEGEND_MAP.items()}
+    return back.get(map_id, map_id)
+
+
+def entry(c, map_id, pos):
+    """(map, pos) to really enter: the legendary Swamp Eye is another map with its own entrance
+    (map_info col 5..7)."""
+    new = target_map(c, map_id)
+    if new == map_id:
+        return map_id, pos
+    return new, list(MAP_INFO[new][5:8])
+
+
+def on_loaded(s):
+    s.send(0x692, struct.pack("<B", mode(s.hero)))
+
+
+def on_set_mode(s, new):
+    c = s.hero
+    if new not in (NORMAL, LEGEND):
+        s.send(0x691, struct.pack("<BI", new, 1))
+        return
+    if c.get("map", 1) in DUNGEON_MAPS and new != mode(c):
+        log(f"GS dungeon mode: refused ({new}), the hero is inside a dungeon")
+        s.send(0x691, struct.pack("<BI", new, 1))
+        return
+    c["dungeon_mode"] = new
+    characters.update(c["id"], dungeon_mode=new)
+    s.send(0x691, struct.pack("<BI", new, 0))
+    log(f"GS dungeon mode: {'Legend' if new == LEGEND else 'Normal'}")
+
+
+def on_boss_killed(s, cr):
+    """A boss died: a legendary one counts in the weekly progress. False if the limit is already
+    reached (no loot)."""
+    import chat
+    c = s.hero
+    if not getattr(cr, "legend", False):
+        return True
+    if done(c) >= WEEKLY_LIMIT:
+        log(f"GS legend progress: weekly limit reached ({WEEKLY_LIMIT}), no loot")
+        chat.system(s, f"Weekly Legend limit reached ({WEEKLY_LIMIT}/{WEEKLY_LIMIT}): no loot until next week.")
+        return False
+    c["legend_done"] = done(c) + 1
+    characters.update(c["id"], legend_week=c["legend_week"], legend_done=c["legend_done"])
+    chat.system(s, f"Weekly Legend progress: {c['legend_done']}/{WEEKLY_LIMIT}")
+    log(f"GS legend progress: {c['legend_done']}/{WEEKLY_LIMIT}")
+    return True

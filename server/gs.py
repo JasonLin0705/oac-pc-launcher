@@ -20,6 +20,7 @@ import world
 import combat
 import crafting
 import currency
+import dungeon
 import power
 import quests
 import items
@@ -348,6 +349,7 @@ def on_load_map_finish(s, p):
     refresh_view(s)
     chat.join(s)
     wildmounts.start(s)
+    dungeon.on_loaded(s)
     teleport.on_loaded(s)      # after a teleport to another map
     cf = crafting.fields(c)       # the profession page reads them only from updates
     if cf:
@@ -368,7 +370,8 @@ def refresh_view(s):
     c = getattr(s, "hero", None)
     if c is None or not hasattr(s, "creatures"):
         return
-    new = [cr for cr in world.creatures_near(c.get("map", 1), tuple(c.get("pos", (0, 0, 0))), VIEW_RADIUS)
+    new = [cr for cr in world.creatures_near(c.get("map", 1), tuple(c.get("pos", (0, 0, 0))), VIEW_RADIUS,
+                                             dungeon.legend_here(c))
            if cr.guid not in s.creatures and not cr.dead]
     for cr in new:
         s.creatures[cr.guid] = cr
@@ -790,3 +793,16 @@ def on_item_move(s, p):
 def on_mail(s, p):
     """C->S 0x50e mail commands (mail.py)."""
     mail.of(s).on_packet(p)
+
+
+@handler(0x690)
+def on_dungeon_mode(s, p):
+    """C->S 0x690 u8: dungeon mode chosen in Team > Dungeon (dungeon.py)."""
+    if getattr(s, "hero", None) is not None and p:
+        dungeon.on_set_mode(s, p[0])
+
+
+@handler(0x689)
+def on_dungeon_reset(s, p):
+    """C->S 0x689: "Reset All Dungeons" (nothing is kept per dungeon here)."""
+    chat.system(s, "All dungeons have been reset.")

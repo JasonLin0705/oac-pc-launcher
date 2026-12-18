@@ -39,6 +39,7 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `chat.py` | chat tra i giocatori collegati (freccia in basso al centro) |
 | `power.py` | rabbia, mana, energia: costo delle abilità e rigenerazione |
 | `objects.py` | oggetti a terra (banca, cassette della posta, minerali, decorazioni delle feste nel loro periodo) |
+| `dungeon.py` | modalità dei dungeon (Team > Dungeon): Normal/Legend, mostri leggendari nei dungeon, Swamp Eye leggendario, progresso settimanale dei boss leggendari |
 | `mail.py` | posta: cassette delle lettere (oggetti di tipo 8), lettura, invio e risposta, allegati e soldi, eliminazione; lettere in data/mail.json per 30 giorni |
 | `mounts.py` | cavalcature: permesso della razza, oggetti "Bond" che le insegnano, Use nella scheda Mount per salire/scendere (+velocità) |
 | `wildmounts.py` | cavalcature selvatiche ("Trappable Mount"): una per mappa, varianti rare annunciate in chat, camminano nel loro giro; la "Capture Trap" le cattura e mette il Bond nello zaino |
@@ -57,7 +58,7 @@ Il client oggi arriva a: Termini d'uso → login → selezione del personaggio �
 combatte, si raccoglie il bottino, si equipaggia, si usano le pozioni, si compra e vende dai mercanti
 (Barbara al villaggio), si muore e si rinasce sul posto o al cimitero.
 
-Non ancora: banca (il client 4.2.5 non ha la finestra), posta, dungeon; gli effetti dei
+Non ancora: banca (il client 4.2.5 non ha la finestra); gli effetti dei
 talenti sulle abilità.
 I teletrasportatori dei villaggi funzionano: fumetto giallo accanto al ritratto dell'NPC → "Yes".
 

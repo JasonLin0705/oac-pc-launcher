@@ -294,8 +294,11 @@ class Combat:
         cr.dead = True
         if self.target == cr.guid:
             self.stop_auto()
+        import bosses
+        import dungeon
         import loot
-        has_loot = loot.of(self.s).on_kill(cr, LOOT_TEST)
+        reward = not bosses.is_boss(cr) or dungeon.on_boss_killed(self.s, cr)
+        has_loot = reward and loot.of(self.s).on_kill(cr, LOOT_TEST)
         asyncio.ensure_future(self.corpse(cr, loot.CORPSE_LOOT_S if has_loot else CORPSE_S))
         self.give_xp(kill_xp(self.hero.get("level", 1), cr.level))
         import quests
