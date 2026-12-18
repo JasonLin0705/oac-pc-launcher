@@ -21,6 +21,7 @@ import quests
 import items
 import loot
 import equipment
+import usable
 from common import CERT, KEY, hexdump, log
 
 GS_PORT = 9001
@@ -110,6 +111,9 @@ class Session:
         except (ConnectionError, ssl.SSLError) as e:
             log(f"GS errore connessione: {e!r}")
         log(f"GS disconnesso {self.peer}")
+        cb = getattr(self, "combat", None)
+        if cb is not None:
+            cb.close()
         c = getattr(self, "hero", None)
         if c is not None and "pos" in c:
             characters.update(c["id"], pos=c["pos"], facing=c.get("facing", 0.0))
@@ -568,6 +572,31 @@ def on_item_equip(s, p):
         return
     src, item, flag, target = struct.unpack_from("<IQBI", p)
     gear(s).on_equip(src, item, flag, target)
+
+
+@handler(0x501)
+def on_revive_cemetery(s, p):
+    """C->S 0x501 (empty): "Revive from cemetery" in the "You are dead!" window. No teleport yet:
+    the hero stands up where it died, with half of the life."""
+    cb = fight(s)
+    if cb.dead:
+        cb.revive(0.5)
+
+
+@handler(0xaca)
+def on_revive_here(s, p):
+    """C->S 0xaca u32 0: "Revive here for N Hero Emblems!" (the window shows a cost of 0: free here)."""
+    cb = fight(s)
+    if cb.dead:
+        cb.revive(1.0)
+
+
+@handler(0x31b)
+def on_item_use(s, p):
+    """C->S 0x31b: u32 position, u64 item, target (see usable.py)."""
+    if getattr(s, "hero", None) is None or len(p) < 12:
+        return
+    usable.use(s, fight(s), *usable.parse(p))
 
 
 @handler(0x323)

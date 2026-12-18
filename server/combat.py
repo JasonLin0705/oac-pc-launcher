@@ -22,6 +22,7 @@ import asyncio
 import os
 import random
 import struct
+import time
 
 import characters
 import equipment
@@ -33,6 +34,7 @@ HIT_NORMAL, HIT_CRIT = 7, 5
 CORPSE_S, RESPAWN_S = 15, 20
 LOOT_TEST = os.environ.get("OAC_LOOT_TEST") == "1"
 TEST_DMG = float(os.environ.get("OAC_TEST_DMG", "1"))   # tests: damage multiplier of the hero
+MOB_TEST_DMG = float(os.environ.get("OAC_TEST_MOB_DMG", "1"))   # tests: damage multiplier of monsters
 
 
 def melee_hit(attacker, victim, dmg, crit=False):
@@ -77,11 +79,123 @@ def kill_xp(hero_level, mob_level):
     return max(1 if diff > -8 else 0, int(base * mult))
 
 
+REGEN_S, REGEN_PCT, PEACE_S = 3.0, 0.05, 6.0   # out of combat for PEACE_S: +5% life every 3 s
+AGGRO_RANGE = MELEE_RANGE + 1.5                   # monsters do not walk yet: they hit when close
+UNIT_REVIVE = 0x92   # S->C u64 unit -> unit vfunc +0x298 (next to status +0x2c0): guess for 1.3 0x105
+
+
 class Combat:
+    """Also the monsters' side: a monster that is hit fights back (aggro), the hero can die."""
+
     def __init__(self, s):
         self.s = s
         self.target = 0
         self.task = None
+        self.aggro = {}          # creature guid -> its attack task
+        self.last_hit = 0.0      # when a monster last hit the hero
+        self.regen_task = asyncio.ensure_future(self.regen_loop())
+
+    def close(self):
+        for t in [self.task, self.regen_task, *self.aggro.values()]:
+            if t is not None and not t.done():
+                t.cancel()
+
+    # ------------------------------------------------------------------ the hero's life
+    @property
+    def max_hp(self):
+        return self.hero.get("max_hp", 250)
+
+    @property
+    def hp(self):
+        return self.hero.setdefault("hp", self.max_hp)
+
+    @property
+    def dead(self):
+        return self.hp <= 0
+
+    def hero_status(self):
+        c = self.hero
+        return struct.pack("<QIIIIII", self.hero_guid(), c.get("level", 1), max(self.hp, 0),
+                           c.get("max_mp", 100), self.max_hp, c.get("max_mp", 100), 0)
+
+    def set_hp(self, hp):
+        self.hero["hp"] = max(0, min(int(hp), self.max_hp))
+        self.s.send(0x9e, value_update(self.hero_guid(), {HP: self.hero["hp"]}), quiet=True)
+        self.s.send(0x93, self.hero_status(), quiet=True)
+
+    def heal(self, amount):
+        if self.dead:
+            return 0
+        before = self.hp
+        self.set_hp(self.hp + amount)
+        return self.hp - before
+
+    async def regen_loop(self):
+        try:
+            while True:
+                await asyncio.sleep(REGEN_S)
+                if getattr(self.s, "hero", None) is None or self.dead or self.hp >= self.max_hp:
+                    continue
+                if time.monotonic() - self.last_hit >= PEACE_S and not self.aggro:
+                    self.heal(max(1, int(self.max_hp * REGEN_PCT)))
+        except asyncio.CancelledError:
+            return
+
+    def provoke(self, cr):
+        """cr fights back until it or the hero dies (or the hero gets away)."""
+        if cr.friendly or cr.guid in self.aggro:
+            return
+        self.aggro[cr.guid] = asyncio.ensure_future(self.monster_loop(cr))
+
+    async def monster_loop(self, cr):
+        try:
+            self.s.send(0x13a, struct.pack("<QQ", cr.guid, self.hero_guid()))
+            away = 0
+            while not cr.dead and cr.hp > 0 and not self.dead:
+                await asyncio.sleep(max(cr.attack_ms, 800) / 1000)
+                if cr.dead or cr.hp <= 0 or self.dead:
+                    break
+                if self.in_range(cr, AGGRO_RANGE):
+                    away = 0
+                    self.monster_hit(cr)
+                else:
+                    away += 1
+                    if away >= 5:      # the hero ran away
+                        break
+            if not cr.dead:
+                self.s.send(0x13d, struct.pack("<Q", cr.guid))
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self.aggro.pop(cr.guid, None)
+
+    def monster_hit(self, cr):
+        lo, hi = cr.dmg
+        dmg = random.randint(min(lo, hi), max(lo, hi))
+        dmg = max(1, int(dmg * MOB_TEST_DMG) - equipment.armor(self.hero) // 10)
+        crit = random.random() < 0.05
+        if crit:
+            dmg = int(dmg * 1.5)
+        dmg = min(dmg, self.hp)
+        self.last_hit = time.monotonic()
+        self.s.send(0x13e, melee_hit(cr.guid, self.hero_guid(), dmg, crit), quiet=True)
+        self.set_hp(self.hp - dmg)
+        log(f"GS {cr.guid:#x} colpisce l'eroe: {dmg} (vita {self.hp}/{self.max_hp})")
+        if self.dead:
+            self.hero_died(cr)
+
+    def hero_died(self, killer):
+        log(f"GS l'eroe e' morto (ucciso da {killer.guid:#x})")
+        self.stop_auto()
+        for t in list(self.aggro.values()):
+            t.cancel()
+
+    def revive(self, part=1.0):
+        """Stands the hero up again with part of the life."""
+        self.hero["hp"] = max(1, int(self.max_hp * part))
+        self.s.send(UNIT_REVIVE, struct.pack("<Q", self.hero_guid()))
+        self.set_hp(self.hero["hp"])
+        log(f"GS l'eroe risorge ({self.hp}/{self.max_hp})")
 
     @property
     def hero(self):
@@ -109,7 +223,7 @@ class Combat:
     # ------------------------------------------------------------------ attacco automatico
     def start_auto(self, guid):
         cr = self.creature(guid)
-        if cr is None or cr.hp <= 0:
+        if cr is None or cr.hp <= 0 or self.dead:
             return
         self.target = guid
         self.s.send(0x13a, struct.pack("<QQ", self.hero_guid(), guid))
@@ -143,6 +257,8 @@ class Combat:
         log(f"GS colpo a {cr.guid:#x}: {dmg} (vita {cr.hp}/{cr.max_hp})")
         if cr.hp <= 0:
             self.kill(cr)
+        else:
+            self.provoke(cr)
 
     def kill(self, cr):
         log(f"GS creatura {cr.guid:#x} morta")
@@ -199,6 +315,8 @@ class Combat:
         return best
 
     def cast(self, spell, guid):
+        if self.dead:
+            return
         cr = self.creature(guid or self.target)
         if cr is None or cr.dead:
             cr = self.nearest_enemy()     # no target: the nearest monster (as the client's auto target)
