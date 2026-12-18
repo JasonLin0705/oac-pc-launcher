@@ -23,6 +23,7 @@ import loot
 import equipment
 import usable
 import merchants
+import teleport
 from common import CERT, KEY, hexdump, log
 
 GS_PORT = 9001
@@ -314,6 +315,11 @@ def on_load_map_finish(s, p):
     c = getattr(s, "hero", None)
     if c is None:
         return
+    pending = getattr(s, "teleport_then", None)
+    if pending is not None and pending[0]:      # moved on the same map: only the new surroundings
+        teleport.on_loaded(s)
+        refresh_view(s)
+        return
     log(f"GS mappa caricata, invio l'eroe {c['name']!r}")
     # 0x94 (libGame 0x5546d0): u64 id + dati dell'oggetto; per l'eroe il client usa l'oggetto creato con 0x44
     s.send(0x94, struct.pack("<Q", guid(c)) + hero_data(c))
@@ -324,6 +330,7 @@ def on_load_map_finish(s, p):
     asyncio.get_running_loop().call_later(6, lambda: s.send(0x246, skills.spell_init(c)))
     s.creatures = {}
     refresh_view(s)
+    teleport.on_loaded(s)      # after a teleport to another map
 
 
 VIEW_RADIUS = 40.0
@@ -621,11 +628,19 @@ def on_sort_bag(s, p):
 
 @handler(0x501)
 def on_revive_cemetery(s, p):
-    """C->S 0x501 (empty): "Revive from cemetery" in the "You are dead!" window. No teleport yet:
-    the hero stands up where it died, with half of the life."""
+    """C->S 0x501 (empty): "Revive from cemetery" in the "You are dead!" window: the hero goes to the
+    nearest graveyard of its map and stands up there with half of the life (revive after the move:
+    like in 1.3, a revive first would be followed by a move-stop with the old position)."""
     cb = fight(s)
-    if cb.dead:
+    if not cb.dead:
+        return
+    c = s.hero
+    g = teleport.nearest_graveyard(c.get("map", 1), c.get("pos", [0, 0, 0]))
+    if g is None:
         cb.revive(0.5)
+        return
+    log(f"GS revive at graveyard {g[0]}")
+    teleport.go(s, g[6], (g[1], g[2], g[3]), lambda: cb.revive(0.5))
 
 
 @handler(0xaca)
