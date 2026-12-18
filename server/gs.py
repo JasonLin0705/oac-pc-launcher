@@ -26,6 +26,7 @@ import usable
 import merchants
 import objects
 import chat
+import talents
 import teleport
 from common import CERT, KEY, hexdump, log
 
@@ -542,6 +543,30 @@ def on_bar_button(s, p):
     button, spell = struct.unpack_from("<II", p)
     if skills.set_button(s.hero, button, spell):
         log(f"GS bar: button {button + 1} = {skills.name(spell) if spell else '-'}")
+
+
+@handler(0x29b)
+def on_learn_mastery(s, p):
+    """C->S 0x29b u32 tree: "Learn" on the Mastery page of the talents."""
+    if getattr(s, "hero", None) is not None and len(p) >= 4:
+        talents.on_learn_mastery(s, struct.unpack_from("<I", p)[0])
+
+
+@handler(0x293)
+def on_learn_talents(s, p):
+    """C->S 0x293 u32 n + n u32: talents chosen on the Talents page, then "Learn"."""
+    if getattr(s, "hero", None) is None or len(p) < 4:
+        return
+    n = struct.unpack_from("<I", p)[0]
+    for up in struct.unpack_from(f"<{min(n, (len(p) - 4) // 4)}I", p, 4):
+        talents.on_learn(s, up)
+
+
+@handler(0x29d)
+def on_reset_talents(s, p):
+    """C->S 0x29d (empty): "Reset for 0 Gold" on the talents page."""
+    if getattr(s, "hero", None) is not None:
+        talents.on_reset(s)
 
 
 @handler(0x247)

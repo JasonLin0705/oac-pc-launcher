@@ -60,11 +60,9 @@ def spell_init(c):
     u32 punti, u32 n + n u32), u32, u32 n + n u32; 0x59b780: u32 n + n u32, u32 n + n u8, u32 n + n u8;
     6 pulsanti (u32 abilità, u8, u16); 49 scorciatoie (u32, u8, u16)."""
     sp = known(c)
-    cl = _CLASS.get(c.get("kind", 1))
-    trees = list(cl[3:6]) if cl else [0, 0, 0]
+    import talents
     d = struct.pack("<H", len(sp)) + b"".join(struct.pack("<I", x) for x in sp)
-    d += b"".join(struct.pack("<III", t, 0, 0) for t in trees)
-    d += struct.pack("<II", 0, 0)
+    d += talents.block(c)
     # 0x59b780: u32 n + n u32 = passi del tutorial completati (insieme in eroe+0xa380, 0x2d9b64):
     #   id 1..N tutorial base, 0x100+i secondo elenco; 0xfffd spegne il tutorial base, 0xfffe il secondo
     #   (0x53c5a0). La ruota delle abilita' resta nascosta finche' il passo 0xe non e' fatto (0x3fa328).
