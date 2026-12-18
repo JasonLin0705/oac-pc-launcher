@@ -11,7 +11,6 @@ The 4.2.5 client has no bank window: only the bag.
 import struct
 
 import items
-import loot
 import tables
 from common import log
 
@@ -31,16 +30,14 @@ def on_buy(s, kind, col2, new_size):
     if r is None or r[3] != new_size or col2 != 0:
         return False
     cur_type, price = r[4], r[5]
-    if cur_type != 0:
-        log(f"GS bag {cur} -> {new_size}: costs {price} of currency {cur_type}, not handled yet")
+    import currency
+    if currency.get(c, cur_type) < price:
+        log(f"GS bag {cur} -> {new_size}: {price} {currency.name(cur_type)} needed")
         return True
-    if loot.money(c) < price:
-        log(f"GS bag {cur} -> {new_size}: {price} copper needed")
-        return True
-    loot.give_money(s, -price)
+    currency.give(s, cur_type, -price, "bag cells")
     c["bag_slots"] = new_size
     import characters
     characters.update(c["id"], bag_slots=new_size)
     s.send(0x311, struct.pack("<III", 0, BAG, new_size))
-    log(f"GS bag {cur} -> {new_size} cells for {price} copper")
+    log(f"GS bag {cur} -> {new_size} cells for {price} {currency.name(cur_type)}")
     return True

@@ -41,6 +41,7 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `objects.py` | oggetti a terra (banca, cassette della posta, minerali, decorazioni delle feste nel loro periodo) |
 | `mounts.py` | cavalcature: permesso della razza, oggetti "Bond" che le insegnano, Use nella scheda Mount per salire/scendere (+velocità) |
 | `wildmounts.py` | cavalcature selvatiche ("Trappable Mount"): una per mappa, varianti rare annunciate in chat, camminano nel loro giro; la "Capture Trap" le cattura e mette il Bond nello zaino |
+| `currency.py` | Hero Emblems (campo 80): 2 per quest, 5% per mostro; pagano gli ultimi gradini dello zaino |
 | `stats.py` | scheda Attributi del personaggio (attributi per classe/livello + equipaggiamento, danni, armatura) |
 | `storage.py` | acquisto di caselle dello zaino (casella "+6 slots" nello zaino) |
 | `talents.py` | talenti 4.2.5: Maestria (es. Bloodseeker / Guard) e un talento per fila dal livello 15 |

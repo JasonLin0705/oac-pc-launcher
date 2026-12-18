@@ -217,6 +217,8 @@ class Quests:
         self.s.send(0x458, struct.pack("<IIQ", q, 0, npc))
         self.save()
         log(f"GS quest {q} completata")
+        import currency
+        currency.on_quest_done(self.s)
         if give_xp and QUESTS[q][C_XP]:
             give_xp(QUESTS[q][C_XP])
         self.refresh()

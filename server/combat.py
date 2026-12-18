@@ -66,7 +66,7 @@ def target_struct(guid, pos):
 
 
 # campi dell'eroe: 3 livello; esperienza e soglia come nella 1.3 (52/53) spostati di uno dal 32 in poi
-LEVEL, XP, XP_NEXT = 3, 53, 54
+LEVEL, XP, XP_NEXT = 3, 57, 58   # seen on the Attributes page (1.3: 52, 53)
 MAX_LEVEL = 60
 
 
@@ -285,6 +285,8 @@ class Combat:
         self.give_xp(kill_xp(self.hero.get("level", 1), cr.level))
         import quests
         quests.on_kill(self.s, cr.entry, log)
+        import currency
+        currency.on_kill(self.s)
 
     async def corpse(self, cr, stay=CORPSE_S):
         """Il cadavere resta stay secondi, poi sparisce; dopo RESPAWN_S il mostro ricompare."""

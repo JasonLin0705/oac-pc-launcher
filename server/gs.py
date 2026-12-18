@@ -7,6 +7,7 @@ Tabella dei gestori del client: CGameSession + 0x400 + opcode*16 (riempita da 0x
 Gli opcode sono diversi dalla 1.3: login 0x04 -> 0x05, crea 0x47 -> 0x48, lista 0x4b -> 0x4c.
 """
 import asyncio
+import os
 import socket
 import ssl
 import math
@@ -17,6 +18,7 @@ import tables
 import skills
 import world
 import combat
+import currency
 import power
 import quests
 import items
@@ -201,6 +203,8 @@ def hero_fields(c):
     f[19], f[20], f[21], f[22] = fbits(6.0), fbits(0.0), fbits(6.0), fbits(0.0)
     f[combat.XP], f[combat.XP_NEXT] = c.get("xp", 0), combat.xp_next(f[3])
     f[loot.MONEY] = c.get("money", 0)
+    for k, v in currency.hero_fields(c).items():
+        f[k] = v
     for k, v in equipment.look_fields(c).items():
         f[k] = v
     return f
@@ -343,6 +347,11 @@ def on_load_map_finish(s, p):
     chat.join(s)
     wildmounts.start(s)
     teleport.on_loaded(s)      # after a teleport to another map
+    probe = os.environ.get("OAC_TEST_FIELDS")          # tests: "lo-hi" hero fields = 1000 + index
+    if probe:
+        lo, hi = map(int, probe.split("-"))
+        f = {i: 1000 + i for i in range(lo, hi + 1) if i != 59}
+        asyncio.get_running_loop().call_later(8, lambda: s.send(0x9e, combat.value_update(s.hero_guid, f)))
 
 
 VIEW_RADIUS = 40.0
