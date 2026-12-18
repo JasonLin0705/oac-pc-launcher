@@ -25,6 +25,8 @@ import equipment
 import usable
 import merchants
 import mounts
+import stats
+import storage
 import wildmounts
 import objects
 import chat
@@ -731,6 +733,23 @@ def on_revive_here(s, p):
     cb = fight(s)
     if cb.dead:
         cb.revive(1.0)
+
+
+@handler(0x310)
+def on_confirm_310(s, p):
+    """C->S 0x310 u32, u32, u32: buying bag cells (storage.py), also sent by other confirmations."""
+    if getattr(s, "hero", None) is None or len(p) < 12:
+        return
+    a, b, c = struct.unpack_from("<III", p)
+    if not storage.on_buy(s, a, b, c):
+        log(f"GS 0x310 {a} {b} {c}: not a bag upgrade")
+
+
+@handler(0x98)
+def on_stats(s, p):
+    """C->S 0x98: the Attributes tab asks for the statistics (stats.py)."""
+    if getattr(s, "hero", None) is not None:
+        s.send(0x99, stats.packet(s.hero))
 
 
 @handler(0x31b)
