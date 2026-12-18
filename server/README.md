@@ -39,6 +39,7 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `chat.py` | chat tra i giocatori collegati (freccia in basso al centro) |
 | `power.py` | rabbia, mana, energia: costo delle abilità e rigenerazione |
 | `objects.py` | oggetti a terra (banca, cassette della posta, minerali, decorazioni delle feste nel loro periodo) |
+| `mail.py` | posta: cassette delle lettere (oggetti di tipo 8), lettura, invio e risposta, allegati e soldi, eliminazione; lettere in data/mail.json per 30 giorni |
 | `mounts.py` | cavalcature: permesso della razza, oggetti "Bond" che le insegnano, Use nella scheda Mount per salire/scendere (+velocità) |
 | `wildmounts.py` | cavalcature selvatiche ("Trappable Mount"): una per mappa, varianti rare annunciate in chat, camminano nel loro giro; la "Capture Trap" le cattura e mette il Bond nello zaino |
 | `bosses.py` | boss: fasi a soglie di vita (rinforzi, rabbia), abilità con barra di lancio da schivare, veleni, grida in chat |

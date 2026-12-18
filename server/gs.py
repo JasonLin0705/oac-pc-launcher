@@ -27,6 +27,7 @@ import loot
 import equipment
 import usable
 import merchants
+import mail
 import mounts
 import stats
 import storage
@@ -783,3 +784,9 @@ def on_item_move(s, p):
         return
     src, item, dst, free = struct.unpack_from("<IQII", p)
     gear(s).on_move(src, item, dst, free)
+
+
+@handler(0x50e)
+def on_mail(s, p):
+    """C->S 0x50e mail commands (mail.py)."""
+    mail.of(s).on_packet(p)
