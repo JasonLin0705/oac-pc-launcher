@@ -146,7 +146,8 @@ def menu_teleports(menu):
 def on_talk(s, cr):
     menu = menu_of(cr.entry)
     log(f"GS NPC {cr.entry} talk: menu {menu}: {menu_text(menu)[:60]!r}")
-    s.send(0x517, struct.pack("<QI", cr.guid, menu))
+    # the client looks the id up in String_Menu directly (0x4619d4 -> 0x81ce24)
+    s.send(0x517, struct.pack("<QI", cr.guid, CHAT_MENU.get(menu, menu)))
 
 
 def on_menu_script(s, cr, script):

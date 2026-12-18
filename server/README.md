@@ -47,8 +47,8 @@ combatte, si raccoglie il bottino, si equipaggia, si usano le pozioni, si compra
 (Barbara al villaggio), si muore e si rinasce sul posto o al cimitero.
 
 Non ancora: banca (il client 4.2.5 non ha la finestra), talenti (nella 4.2.5 sono diversi dalla 1.3),
-posta, cavalcature, dungeon, crafting; la finestra di dialogo degli NPC (teletrasportatori) non si apre
-ancora e la casella della chat non è stata provata.
+posta, cavalcature, dungeon, crafting; la casella della chat non è stata provata.
+I teletrasportatori dei villaggi funzionano: fumetto giallo accanto al ritratto dell'NPC → "Yes".
 
 ### Login
 Nella schermata di login scrivi nome e password (la tastiera del PC funziona nei campi) e premi **Login**.
