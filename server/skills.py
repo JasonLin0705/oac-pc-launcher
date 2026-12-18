@@ -33,7 +33,8 @@ def spec_set(c):
 def known(c):
     """Per ora solo le abilita' della barra: con tutto l'insieme (passive come "Warrior" o "Berserk(M)")
     il modello dell'eroe sparisce."""
-    return BASE_SPELLS + [s for s in bar(c) if s and s not in BASE_SPELLS]
+    out = BASE_SPELLS + [s for s in bar(c) if s and s not in BASE_SPELLS]
+    return out + [s for s in c.get("learned", []) if s in SPELLS and s not in out]   # mounts, permits
 
 
 def bar(c):

@@ -41,6 +41,12 @@ def use(s, fight, pos, item_id):
     if it is None or it["slot"] != pos:
         log(f"GS use: item {item_id:#x} not at {pos}")
         return
+    import mounts
+    teach = mounts.learn_spell_of(it["entry"]) if items.ITEMS.get(it["entry"], [0] * 60)[59] == ON_USE else None
+    if teach:
+        if mounts.learn(s, teach):
+            items.take(s, it, 1)
+        return
     effs = [e for e in item_effects(it["entry"]) if e[22] in HANDLED]
     if not effs or fight.dead:
         log(f"GS use {items.name(it['entry'])}: not handled")

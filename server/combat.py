@@ -197,6 +197,8 @@ class Combat:
     def hero_died(self, killer):
         log(f"GS l'eroe e' morto (ucciso da {killer.guid:#x})")
         self.stop_auto()
+        if getattr(self.s, "mounts", None):
+            self.s.mounts.dismount("dead")
         for t in list(self.aggro.values()):
             t.cancel()
 

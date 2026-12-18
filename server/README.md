@@ -39,6 +39,7 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `chat.py` | chat tra i giocatori collegati (freccia in basso al centro) |
 | `power.py` | rabbia, mana, energia: costo delle abilità e rigenerazione |
 | `objects.py` | oggetti a terra (banca, cassette della posta, minerali, decorazioni delle feste nel loro periodo) |
+| `mounts.py` | cavalcature: permesso della razza, oggetti "Bond" che le insegnano, Use nella scheda Mount per salire/scendere (+velocità) |
 | `talents.py` | talenti 4.2.5: Maestria (es. Bloodseeker / Guard) e un talento per fila dal livello 15 |
 | `quests.py`, `skills.py` | missioni; abilità e barra degli incantesimi (salvata) |
 | `tables.py` | tabelle del gioco lette dall'OBB del giocatore (`gamedata/*.obb`, o `$OAC_OBB`) |
@@ -49,8 +50,8 @@ Il client oggi arriva a: Termini d'uso → login → selezione del personaggio �
 combatte, si raccoglie il bottino, si equipaggia, si usano le pozioni, si compra e vende dai mercanti
 (Barbara al villaggio), si muore e si rinasce sul posto o al cimitero.
 
-Non ancora: banca (il client 4.2.5 non ha la finestra), posta, cavalcature, dungeon, crafting; gli
-effetti dei talenti sulle abilità.
+Non ancora: banca (il client 4.2.5 non ha la finestra), posta, dungeon, crafting, cattura delle
+cavalcature con le trappole; gli effetti dei talenti sulle abilità.
 I teletrasportatori dei villaggi funzionano: fumetto giallo accanto al ritratto dell'NPC → "Yes".
 
 ### Login

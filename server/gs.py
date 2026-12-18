@@ -24,6 +24,7 @@ import loot
 import equipment
 import usable
 import merchants
+import mounts
 import objects
 import chat
 import talents
@@ -576,6 +577,9 @@ def on_cast(s, p):
         return
     spell, tgt = struct.unpack_from("<IQ", p)
     log(f"GS lancio {skills.name(spell)} ({spell}) su {tgt:#x}")
+    if mounts.of(s).on_cast(spell):
+        return
+    mounts.of(s).dismount("spell cast")
     fight(s).cast(spell, tgt)
 
 
