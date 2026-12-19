@@ -27,6 +27,7 @@ e indica l'indirizzo del tuo server.
 
 CONTROLLI
 Il mouse fa da dito: clic = tocco, trascina = scorrimento.
+WASD o le frecce muovono il personaggio (il mouse resta libero per girare la visuale).
 La tastiera scrive nei campi di testo del gioco (Invio conferma).
 
 DIAGNOSTICA (variabili d'ambiente)

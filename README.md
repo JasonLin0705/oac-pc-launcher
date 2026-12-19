@@ -47,8 +47,9 @@ Useful options: `BUILD_TYPE=Release ./build.sh`, `./build-win.sh -DOAC_CONSOLE=O
 On first start the launcher extracts `libGame.so` and the fonts from your APK into
 `gamedata/`. Saves and settings also live in `gamedata/` (`data/`, `sdcard/`, `prefs.txt`).
 
-Controls: the mouse acts as a finger (click = tap, drag = swipe); the keyboard types into
-the game's text fields (Enter confirms).
+Controls: the mouse acts as a finger (click = tap, drag = swipe); **WASD or the arrow keys
+move the hero** (they push the on-screen joystick, so the mouse can still turn the camera);
+the keyboard types into the game's text fields (Enter confirms).
 
 ### Server
 
@@ -77,6 +78,7 @@ or set `OAC_NO_SERVER=1`.
 | `OAC_NETTRACE=1` | trace DNS resolution |
 | `OAC_NO_SERVER=1` | do not start the bundled server |
 | `OAC_TAPS` / `OAC_KEYS` | scripted taps (`frame:x,y;...`) and typing (`frame:text;...`) for tests |
+| `OAC_WASD` | scripted movement keys for tests (`frame:wa@frames;...`) |
 | `OAC_FDLOG=1` | log `socket()`/`close()` |
 | `OAC_JAVALOG=1` | log every call from native code into the emulated Java side |
 | `OAC_SHOT_EVERY=N` | dump every N-th frame as `.rgba` (convert with `tools/rgba2png.py`) |

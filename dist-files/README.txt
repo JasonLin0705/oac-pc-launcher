@@ -21,6 +21,6 @@ ACCOUNTS: type any name and password on the login screen and press Login; the
 account is created on first login (server/data/accounts.json).
 To use another server, copy gamedata/hosts.txt.example to gamedata/hosts.txt.
 
-CONTROLS: the mouse acts as a finger (click = tap, drag = swipe); the keyboard
-types into text fields (Enter confirms).
+CONTROLS: the mouse acts as a finger (click = tap, drag = swipe); WASD or the
+arrow keys move the hero; the keyboard types into text fields (Enter confirms).
 DEBUG: OAC_VERBOSE=1 (full log; on Windows oac.log), OAC_DESKTOP_GL=1, OAC_NETLOG=1.

@@ -255,6 +255,47 @@ int platform_run(LoadedModule& game) {
                 p += t.size(); while (*p == ';' || *p == ' ') p++;
             }
         }
+        // WASD / arrow keys -> the on-screen movement joystick (lower left), as a second finger
+        // (pointer 1) so the mouse can still turn the camera or tap at the same time. Off while a
+        // text field is open. OAC_WASD="frame:keys@len;..." holds keys (w/a/s/d) for scripted tests.
+        {
+            static bool held = false; static int hx = 0, hy = 0;
+            int dx = 0, dy = 0;
+            if (!platform_kb_active()) {
+                const Uint8* k = SDL_GetKeyboardState(nullptr);
+                bool mod = SDL_GetModState() & (KMOD_CTRL | KMOD_ALT | KMOD_GUI);
+                if (!mod) {
+                    dy -= k[SDL_SCANCODE_W] || k[SDL_SCANCODE_UP];
+                    dy += k[SDL_SCANCODE_S] || k[SDL_SCANCODE_DOWN];
+                    dx -= k[SDL_SCANCODE_A] || k[SDL_SCANCODE_LEFT];
+                    dx += k[SDL_SCANCODE_D] || k[SDL_SCANCODE_RIGHT];
+                }
+                if (const char* ws = getenv("OAC_WASD")) {
+                    for (const char* p = ws; *p;) {
+                        unsigned long long f, len = 30; int n = 0; char keys[8] = {0};
+                        if (sscanf(p, "%llu:%7[wasd]@%llu%n", &f, keys, &len, &n) != 3 || !n) break;
+                        p += n; while (*p == ';' || *p == ' ') p++;
+                        if (frame >= f && frame < f + len)
+                            for (char* c = keys; *c; c++) { dy -= *c == 'w'; dy += *c == 's'; dx -= *c == 'a'; dx += *c == 'd'; }
+                    }
+                }
+            }
+            dx = dx > 0 ? 1 : dx < 0 ? -1 : 0; dy = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+            int cx = 200 * g_w / 1280, cy = 560 * g_h / 720, r = 110 * g_h / 720;
+            if (dx || dy) {
+                int tx = cx + (int)(dx * r * (dy ? 0.7071f : 1.f)), ty = cy + (int)(dy * r * (dx ? 0.7071f : 1.f));
+                if (!held) {   // finger down on the joystick centre; the push follows next frame
+                    held = true; hx = cx; hy = cy;
+                    jni_call_native(N("MainActivity", "nativeTouchPressed"), activity, {(u64)cx, (u64)cy, 1});
+                } else if (tx != hx || ty != hy) {
+                    hx = tx; hy = ty;
+                    jni_call_native(N("MainActivity", "nativeTouchMoved"), activity, {(u64)tx, (u64)ty, 1});
+                }
+            } else if (held) {
+                held = false;
+                jni_call_native(N("MainActivity", "nativeTouchReleased"), activity, {(u64)hx, (u64)hy, 1});
+            }
+        }
         {
             std::string done; bool fin = false;
             { std::lock_guard<std::mutex> lk(g_kb_m); if (g_kb_finish) { g_kb_finish = false; fin = true; done = g_kb_text; } }
