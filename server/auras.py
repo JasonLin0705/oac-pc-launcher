@@ -76,13 +76,16 @@ class Auras:
         r = SPELLS.get(spell)
         if r is None or r[31] <= 0:
             return
-        dur = r[31]
+        import talents
+        hero = self.s.hero
+        dur = talents.modify(hero, spell, talents.DURATION, r[31])
         interval = (r[32] or 2000) / 1000
         on_hero = on_cr = buff = False
         for e in aura_effects(spell):
             k, base = kind(e[22]), e[9]
             if k == "dot" and cr is not None and base > 0:
-                self.spawn(self.dot(cr, spell, int(base * (1 + 0.05 * level)), interval, dur / 1000))
+                tick = talents.modify(hero, spell, talents.DAMAGE, int(base * (1 + 0.05 * level)))
+                self.spawn(self.dot(cr, spell, tick, interval, dur / 1000))
                 on_cr = True
             elif k == "disable" and cr is not None:
                 cr.disabled_until = time.monotonic() + dur / 1000
@@ -95,7 +98,8 @@ class Auras:
                 on_hero = True
                 buff = buff or e[4] in (1, 11)
             elif k == "shield" and base > 0:
-                self.shield, self.shield_spell = int(base * (1 + 0.1 * level)), spell
+                self.shield = talents.modify(hero, spell, talents.ABSORB, int(base * (1 + 0.1 * level)))
+                self.shield_spell = spell
                 self.spawn(self.expire_shield(spell, dur / 1000))
                 on_hero = True
                 log(f"GS   {r[3]}: shield of {self.shield}")

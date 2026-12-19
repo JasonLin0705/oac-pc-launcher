@@ -37,10 +37,16 @@ def start_value(c):
     return 0 if kind_of(c) == RAGE else max_of(c)
 
 
-def cost(spell):
-    """(resource, amount) a spell uses."""
+def cost(spell, c=None):
+    """(resource, amount) a spell uses (c: the hero, for the talents that change it)."""
     r = SPELLS.get(spell)
-    return (r[40], int(r[41] or 0)) if r else (0, 0)
+    if not r:
+        return 0, 0
+    amount = int(r[41] or 0)
+    if c is not None and amount:
+        import talents
+        amount = talents.modify(c, spell, talents.COST, amount)
+    return r[40], amount
 
 
 class Power:
@@ -78,12 +84,12 @@ class Power:
     def on_level(self):
         self.set(self.max if self.kind == MANA else self.cur, send_max=True)
 
-    def can_pay(self, spell):
-        kind, amount = cost(spell)
+    def can_pay(self, spell, c=None):
+        kind, amount = cost(spell, c)
         return not amount or kind != self.kind or self.cur >= amount
 
-    def pay(self, spell):
-        kind, amount = cost(spell)
+    def pay(self, spell, c=None):
+        kind, amount = cost(spell, c)
         if amount and kind == self.kind:
             self.set(self.cur - amount)
 

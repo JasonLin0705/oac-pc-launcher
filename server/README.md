@@ -48,7 +48,7 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `currency.py` | Hero Emblems (campo 80): 2 per quest, 5% per mostro; pagano gli ultimi gradini dello zaino |
 | `stats.py` | scheda Attributi del personaggio (attributi per classe/livello + equipaggiamento, danni, armatura) |
 | `storage.py` | acquisto di caselle dello zaino (casella "+6 slots" nello zaino) |
-| `talents.py` | talenti 4.2.5: Maestria (es. Bloodseeker / Guard) e un talento per fila dal livello 15; effetti: le abilità attive dei talenti si imparano e si lanciano, le passive cambiano vita, attacco, armatura, critico, cure ricevute; i buff a tempo (es. Battle Cry +5% attacco) contano finché dura l'aura |
+| `talents.py` | talenti 4.2.5: Maestria (es. Bloodseeker / Guard) e un talento per fila dal livello 15; effetti: le abilità attive dei talenti si imparano e si lanciano, le passive cambiano vita, attacco, armatura, critico, cure ricevute; i buff a tempo (es. Battle Cry +5% attacco) contano finché dura l'aura; i talenti che modificano altre abilità cambiano durata, costo, danno e assorbimento (es. Invincible: Blood Rain dura il doppio) |
 | `quests.py`, `skills.py` | missioni; abilità e barra degli incantesimi (salvata) |
 | `tables.py` | tabelle del gioco lette dall'OBB del giocatore (`gamedata/*.obb`, o `$OAC_OBB`) |
 | `legacy13/` | il server della 1.3 (riferimento per lobby e protocollo di gioco) |
@@ -58,8 +58,8 @@ Il client oggi arriva a: Termini d'uso → login → selezione del personaggio �
 combatte, si raccoglie il bottino, si equipaggia, si usano le pozioni, si compra e vende dai mercanti
 (Barbara al villaggio), si muore e si rinasce sul posto o al cimitero.
 
-Non ancora: banca (il client 4.2.5 non ha la finestra); i talenti che modificano altre abilità
-(ricariche, probabilità di attivare effetti).
+Non ancora: banca (il client 4.2.5 non ha la finestra); i talenti con probabilità di attivare effetti;
+le ricariche e i tempi di lancio sono del client (il server non li controlla).
 I teletrasportatori dei villaggi funzionano: fumetto giallo accanto al ritratto dell'NPC → "Yes".
 
 ### Login

@@ -378,12 +378,12 @@ class Combat:
         cr = self.creature(guid or self.target)
         if cr is None or cr.dead:
             cr = self.nearest_enemy()     # no target: the nearest monster (as the client's auto target)
-        if not FREE_CAST and not self.power.can_pay(spell):
-            kind, amount = power.cost(spell)
+        if not FREE_CAST and not self.power.can_pay(spell, self.hero):
+            kind, amount = power.cost(spell, self.hero)
             log(f"GS {spell}: not enough {power.NAMES.get(kind)} ({self.power.cur}/{amount})")
             return
         if not FREE_CAST:
-            self.power.pay(spell)
+            self.power.pay(spell, self.hero)
         if auras.self_buff(spell):               # e.g. Battle Cry: on the hero, whatever the target
             self.s.send(0x24b, struct.pack("<QIIf", self.hero_guid(), spell, 0, 0.0)
                         + target_struct(self.hero_guid(), tuple(self.hero["pos"])) + b"\0")
@@ -396,7 +396,7 @@ class Combat:
         if cr is not None and cr.hp > 0:
             self.target = cr.guid
             if self.in_range(cr, 6.0):
-                self.hit(cr, int(self.damage() * 1.5), crit=True)
+                self.hit(cr, talents.modify(self.hero, spell, talents.DAMAGE, int(self.damage() * 1.5)), crit=True)
                 if cr.hp > 0:
                     self.auras.apply(spell, cr, level)
                 else:

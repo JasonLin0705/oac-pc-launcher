@@ -21,8 +21,14 @@ change the hero's numbers:
   'Modifier Attribute' (col 7 = 4, flat) / 'Modifier Attribute by PCT' (col 7 = 14), col 11 =
   attribute: 0 armor, 1 max life, 27 stamina, 29/30/18 attack power, 32/40/90 critical,
   77/78 damage dealt, 84 healing received; col 9 = value.
+Spell modifiers ('Modifier Spell Flat' col 7 = 8, '... by PCT' col 7 = 9, both 'Aura'): they change
+the spells whose family mask (spell_new col 44..60) shares a bit with the talent spell's mask
+(e.g. Dominate col 55 = 32 and the 4.2.5 Charge col 55 = 0x8e0). col 11 = what: 1 duration (ms),
+4 critical chance, 6 cooldown (ms), 5 casting time, 7 cost, 11 damage, 33 absorbed damage.
+The server uses duration, cost, damage and absorption; cooldowns and casting times are the
+client's (the server does not check them).
 Timed buffs from active talent spells (e.g. Battle Cry, +5% attack power for 5 minutes) count while
-their aura is on the hero (auras.Auras.buffs). Spell modifiers (cooldowns, procs) are not done yet.
+their aura is on the hero (auras.Auras.buffs). Procs ('Trigger Spell') are not done yet.
 """
 import struct
 
@@ -110,6 +116,44 @@ def refresh(s):
     if fight is not None:
         fight.on_stats_changed()
     log(f"GS talents: spells {spells(c)}, modifiers {mods(c)}")
+
+
+MASK = slice(44, 61)
+SPELL_FLAT, SPELL_PCT = 8, 9
+DURATION, CRIT, COOLDOWN, CAST_TIME, COST, DAMAGE, ABSORB = 1, 4, 6, 5, 7, 11, 33
+
+
+def spell_mods(spell):
+    """[(mask, kind, flat or PCT, value)] of a talent spell's spell modifiers."""
+    r = SPELLS.get(spell)
+    out = []
+    for e in (r[33:38] if r else []):
+        e = EFFECTS.get(e)
+        if e is not None and e[21] == "Aura" and e[7] in (SPELL_FLAT, SPELL_PCT) and isinstance(e[9], int):
+            out.append((r[MASK], e[11], e[7], e[9]))
+    return out
+
+
+def modify(c, spell, what, value, buffs=None):
+    """value of spell's property `what` (DURATION, COST, ...) after the hero's talents and
+    buffs (by default the ones on the hero now, e.g. Blood Rain)."""
+    target = SPELLS.get(spell)
+    if target is None or not any(target[MASK]):
+        return value
+    if buffs is None:
+        import stats
+        buffs = stats.combat_buffs(c)
+    flat = pct = 0
+    for sp in [x for x in spells(c) if passive(x)] + list(buffs):
+        for mask, kind, how, v in spell_mods(sp):
+            if kind == what and any(a & b for a, b in zip(mask, target[MASK])):
+                if how == SPELL_FLAT:
+                    flat += v
+                else:
+                    pct += v
+    if not flat and not pct:
+        return value
+    return max(0, int((value + flat) * (100 + pct) / 100))
 
 
 def block(c):
