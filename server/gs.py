@@ -204,7 +204,7 @@ def hero_fields(c):
     """Campi dell'eroe in gioco: quelli della lista piu' vita, mana e velocita' (indici come nella 1.3,
     da verificare in 4.2.5: 7/8 vita, 10/11 mana, 19..22 velocita' come float)."""
     f = char_fields(c)
-    f[7] = f[8] = c.get("max_hp", 250)
+    f[7] = f[8] = talents.apply(c.get("max_hp", 250), talents.mods(c), "max_hp")
     f[10], f[11] = min(c.get("mp", power.start_value(c)), power.max_of(c)), power.max_of(c)
     f[19], f[20], f[21], f[22] = fbits(6.0), fbits(0.0), fbits(6.0), fbits(0.0)
     f[combat.XP], f[combat.XP_NEXT] = c.get("xp", 0), combat.xp_next(f[3])

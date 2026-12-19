@@ -6,7 +6,8 @@ description, spell_effect col 22):
                            Stun / Sleep / Fear (the creature does not attack for the duration)
   on the hero              "Periodic Health" (base x (1 + 10% x level) each tick),
                            "Energy Field" (shield: absorbs base x (1 + 10% x level) damage),
-                           Modifier / Modify ... (only the icon for now)
+                           Modifier / Modify ...: icon; attribute modifiers on the hero count
+                           while the aura lasts (buffs, talents.mods)
 Icons (4.2.5):
   S->C 0x2b6 AURA_ADD (0x557d70 -> 0x3053c0)  u64 unit, u64 caster, u32 spell, u32 0, u32 ms,
              u32 0, u8 0, u32 1, u32 0   (1.3 0x291 plus a last u32)
@@ -27,6 +28,14 @@ AURA_ADD, AURA_REMOVE = 0x2b6, 0x2b8
 def aura_effects(spell):
     r = SPELLS.get(spell)
     return [EFFECTS[e] for e in (r[33:38] if r else []) if e in EFFECTS and EFFECTS[e][6] == 1]
+
+
+def self_buff(spell):
+    """Only attribute modifiers on the caster (and allies): a buff, no attack."""
+    es = aura_effects(spell)
+    r = SPELLS.get(spell)
+    others = [e for e in (r[33:38] if r else []) if e in EFFECTS and EFFECTS[e][6] != 1]
+    return bool(es) and not others and all(kind(e[22]) == "buff" and e[4] in (1, 11) for e in es)
 
 
 def kind(desc):
@@ -50,6 +59,11 @@ class Auras:
         self.shield = 0
         self.shield_spell = None
         self.tasks = []
+        self.buffs = {}          # spell -> end (monotonic): modifiers on the hero (talents.mods)
+
+    def active_buffs(self):
+        now = time.monotonic()
+        return [sp for sp, end in self.buffs.items() if end > now]
 
     def show(self, unit, spell, ms):
         self.s.send(AURA_ADD, struct.pack("<QQIIIIBII", unit, self.s.hero_guid, spell, 0, int(ms), 0, 0, 1, 0))
@@ -64,7 +78,7 @@ class Auras:
             return
         dur = r[31]
         interval = (r[32] or 2000) / 1000
-        on_hero = on_cr = False
+        on_hero = on_cr = buff = False
         for e in aura_effects(spell):
             k, base = kind(e[22]), e[9]
             if k == "dot" and cr is not None and base > 0:
@@ -79,11 +93,17 @@ class Auras:
                 on_hero = True
             elif k == "buff":
                 on_hero = True
+                buff = buff or e[4] in (1, 11)
             elif k == "shield" and base > 0:
                 self.shield, self.shield_spell = int(base * (1 + 0.1 * level)), spell
                 self.spawn(self.expire_shield(spell, dur / 1000))
                 on_hero = True
                 log(f"GS   {r[3]}: shield of {self.shield}")
+        if buff:                 # attribute modifiers on the hero while the aura lasts
+            self.buffs[spell] = time.monotonic() + dur / 1000
+            log(f"GS   {r[3]}: buff for {dur / 1000:.0f} s")
+            self.s.combat.on_stats_changed()
+            self.spawn(self.end_buff(spell, dur / 1000))
         if on_hero:
             self.show(self.s.hero_guid, spell, dur)
         if on_cr:
@@ -93,6 +113,16 @@ class Auras:
     def spawn(self, coro):
         self.tasks = [t for t in self.tasks if not t.done()]
         self.tasks.append(asyncio.ensure_future(coro))
+
+    async def end_buff(self, spell, secs):
+        try:
+            await asyncio.sleep(secs)
+            if self.buffs.get(spell, 0) <= time.monotonic():
+                self.buffs.pop(spell, None)
+                self.hide(self.s.hero_guid, spell)
+                self.s.combat.on_stats_changed()
+        except asyncio.CancelledError:
+            pass
 
     async def hide_later(self, cr, spell, secs):
         await asyncio.sleep(secs)

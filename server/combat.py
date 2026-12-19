@@ -28,6 +28,7 @@ import characters
 import auras
 import equipment
 import power
+import talents
 from common import log
 
 SWING_S = 2.0       # cadenza dell'attacco automatico
@@ -38,6 +39,7 @@ LOOT_TEST = os.environ.get("OAC_LOOT_TEST") == "1"
 TEST_DMG = float(os.environ.get("OAC_TEST_DMG", "1"))   # tests: damage multiplier of the hero
 MOB_TEST_DMG = float(os.environ.get("OAC_TEST_MOB_DMG", "1"))   # tests: damage multiplier of monsters
 TEST_AURA = int(os.environ.get("OAC_TEST_AURA", "0"))   # tests: every cast also applies this spell's auras
+FREE_CAST = os.environ.get("OAC_TEST_FREE_CAST") == "1"   # tests: spells cost no rage/mana/energy
 
 
 def melee_hit(attacker, victim, dmg, crit=False):
@@ -109,9 +111,19 @@ class Combat:
         self.power.stop()
 
     # ------------------------------------------------------------------ the hero's life
+    def mods(self):
+        """Talent and buff modifiers of the hero (talents.mods)."""
+        return talents.mods(self.hero, self.auras.active_buffs())
+
     @property
     def max_hp(self):
-        return self.hero.get("max_hp", 250)
+        return talents.apply(self.hero.get("max_hp", 250), self.mods(), "max_hp")
+
+    def on_stats_changed(self):
+        """Talents or buffs changed: the life bar (max life) again."""
+        self.hero["hp"] = min(self.hp, self.max_hp)
+        self.s.send(0x9e, value_update(self.hero_guid(), {HP: self.hero["hp"], MAXHP: self.max_hp}), quiet=True)
+        self.s.send(0x93, self.hero_status(), quiet=True)
 
     @property
     def hp(self):
@@ -135,7 +147,7 @@ class Combat:
         if self.dead:
             return 0
         before = self.hp
-        self.set_hp(self.hp + amount)
+        self.set_hp(self.hp + talents.apply(amount, self.mods(), "healing"))
         return self.hp - before
 
     async def regen_loop(self):
@@ -196,7 +208,7 @@ class Combat:
     def monster_hit(self, cr):
         lo, hi = cr.dmg
         dmg = random.randint(min(lo, hi), max(lo, hi))
-        dmg = max(1, int(dmg * MOB_TEST_DMG) - equipment.armor(self.hero) // 10)
+        dmg = max(1, int(dmg * MOB_TEST_DMG) - self.armor() // 10)
         crit = random.random() < 0.05
         if crit:
             dmg = int(dmg * 1.5)
@@ -240,13 +252,20 @@ class Combat:
         cx, _, cz = cr.pos
         return (x - cx) ** 2 + (z - cz) ** 2 <= rng * rng
 
+    def armor(self):
+        return talents.apply(equipment.armor(self.hero), self.mods(), "armor")
+
     def damage(self):
         lvl = self.hero.get("level", 1)
         lo, hi = 4 + 2 * lvl, 7 + 3 * lvl
         w = equipment.weapon(self.hero)
         if w:
             lo, hi = lo + w[0], hi + w[1]
-        return random.randint(lo, hi)
+        m = self.mods()
+        return talents.apply(talents.apply(random.randint(lo, hi), m, "attack"), m, "damage")
+
+    def crit_chance(self):
+        return 0.05 + self.mods().get("crit", (0, 0))[1] / 100
 
     # ------------------------------------------------------------------ attacco automatico
     def start_auto(self, guid):
@@ -271,7 +290,8 @@ class Combat:
                 if cr is None or cr.hp <= 0:
                     break
                 if self.in_range(cr):
-                    self.hit(cr, self.damage())
+                    crit = random.random() < self.crit_chance()
+                    self.hit(cr, int(self.damage() * (1.5 if crit else 1)), crit)
                 await asyncio.sleep(SWING_S)
         except asyncio.CancelledError:
             return
@@ -358,11 +378,17 @@ class Combat:
         cr = self.creature(guid or self.target)
         if cr is None or cr.dead:
             cr = self.nearest_enemy()     # no target: the nearest monster (as the client's auto target)
-        if not self.power.can_pay(spell):
+        if not FREE_CAST and not self.power.can_pay(spell):
             kind, amount = power.cost(spell)
             log(f"GS {spell}: not enough {power.NAMES.get(kind)} ({self.power.cur}/{amount})")
             return
-        self.power.pay(spell)
+        if not FREE_CAST:
+            self.power.pay(spell)
+        if auras.self_buff(spell):               # e.g. Battle Cry: on the hero, whatever the target
+            self.s.send(0x24b, struct.pack("<QIIf", self.hero_guid(), spell, 0, 0.0)
+                        + target_struct(self.hero_guid(), tuple(self.hero["pos"])) + b"\0")
+            self.auras.apply(spell, None, self.hero.get("level", 1))
+            return
         tgt = target_struct(cr.guid, cr.pos) if cr else target_struct(self.hero_guid(), tuple(self.hero["pos"]))
         self.s.send(0x24b, struct.pack("<QIIf", self.hero_guid(), spell, 0, 0.0) + tgt + b"\0")
         level = self.hero.get("level", 1)

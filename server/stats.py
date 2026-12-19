@@ -54,21 +54,32 @@ def attributes(c):
     return out
 
 
+def combat_buffs(c):
+    """Buff spells on the hero right now (the session's auras), for the attribute numbers."""
+    import chat
+    s = chat.ONLINE.get(c.get("id"))
+    fight = getattr(s, "combat", None) if s is not None else None
+    return fight.auras.active_buffs() if fight is not None else []
+
+
 def values(c):
     if PROBE:
         return [100 + i for i in range(N)]
     v = [0] * N
     a = attributes(c)
     lvl = c.get("level", 1)
-    v[1] = max(1, c.get("max_hp", 250) * 5 // 100)
+    import talents
+    m = talents.mods(c, combat_buffs(c))
+    v[1] = max(1, talents.apply(c.get("max_hp", 250), m, "max_hp") * 5 // 100)
     v[2], v[3], v[4], v[5] = a[STR], a[AGI], a[STA], a[WIS]
-    v[6] = equipment.armor(c)
+    v[6] = talents.apply(equipment.armor(c), m, "armor")
     lo, hi = 4 + 2 * lvl, 7 + 3 * lvl            # combat.Combat.damage
     w = equipment.weapon(c)
     if w:
         lo, hi = lo + w[0], hi + w[1]
     v[7], v[8], v[9] = lo, hi, int(combat.SWING_S * 1000)
-    v[19] = v[35] = a[STR] * 2 if c.get("kind", 1) in (1, 4) else a[AGI] * 2
+    v[19] = v[35] = talents.apply(a[STR] * 2 if c.get("kind", 1) in (1, 4) else a[AGI] * 2, m, "attack")
+    v[23] = m.get("crit", (0, 0))[1]
     v[43] = a[WIS]
     return v
 

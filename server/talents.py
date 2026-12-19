@@ -13,6 +13,16 @@ Packets:
       to the learned set (0x5584f8)
   C->S 0x29d (empty)  "Reset" -> S->C 0x29e the block without upgrades (the mastery stays)
   S->C 0x296 / 0x29a / 0x29e: the whole talent block again; 0x298: u64 + the block
+
+Effects: every upgrade gives spells (spell_talent_skills: id, upgrade, spell_new id, 1). Active ones
+(spell_new col 43 without the 4 bit) join the known spells (spellbook, bar, cast like the others);
+passive ones (col 43 = 1028) are permanent auras whose effects (spell_effect, col 4 target 1 = self)
+change the hero's numbers:
+  'Modifier Attribute' (col 7 = 4, flat) / 'Modifier Attribute by PCT' (col 7 = 14), col 11 =
+  attribute: 0 armor, 1 max life, 27 stamina, 29/30/18 attack power, 32/40/90 critical,
+  77/78 damage dealt, 84 healing received; col 9 = value.
+Timed buffs from active talent spells (e.g. Battle Cry, +5% attack power for 5 minutes) count while
+their aura is on the hero (auras.Auras.buffs). Spell modifiers (cooldowns, procs) are not done yet.
 """
 import struct
 
@@ -22,6 +32,16 @@ from common import log
 
 CLASSES = {r[0]: r for r in tables.load("character_class")[1]}
 UPGRADES = {r[0]: r for r in tables.load("spell_talent_upgrade")[1]}
+SPELLS = {r[0]: r for r in tables.load("spell_new")[1]}
+EFFECTS = {r[0]: r for r in tables.load("spell_effect")[1]}
+SKILLS = {}
+for _r in tables.load("spell_talent_skills")[1]:
+    if _r[3] == 1 and _r[2] in SPELLS:
+        SKILLS.setdefault(_r[1], []).append(_r[2])
+
+FLAT, PCT = 4, 14                       # spell_effect col 7: Modifier Attribute / ... by PCT
+ATTR = {0: "armor", 1: "max_hp", 27: "stamina", 18: "attack", 29: "attack", 30: "attack",
+        32: "crit", 40: "crit", 90: "crit", 77: "damage", 78: "damage", 84: "healing"}
 
 
 def trees(c):
@@ -35,6 +55,61 @@ def masteries(c):
 
 def learned(c):
     return [u for u in c.get("talents", []) if isinstance(u, int) and u in UPGRADES]
+
+
+def spells(c):
+    return [sp for u in learned(c) for sp in SKILLS.get(u, [])]
+
+
+def passive(spell):
+    r = SPELLS.get(spell)
+    return bool(r) and isinstance(r[43], int) and r[43] & 4 != 0
+
+
+def active_spells(c):
+    return [sp for sp in spells(c) if not passive(sp)]
+
+
+def stat_effects(spell):
+    """(stat, kind, value) of a spell's attribute modifiers on the caster."""
+    r = SPELLS.get(spell)
+    out = []
+    for e in (r[33:38] if r else []):
+        e = EFFECTS.get(e)
+        if e is None or e[7] not in (FLAT, PCT) or e[11] not in ATTR or e[4] not in (1, 11):
+            continue
+        if isinstance(e[9], (int, float)) and e[9]:
+            out.append((ATTR[e[11]], e[7], e[9]))
+    return out
+
+
+def mods(c, buffs=()):
+    """{stat: [flat, pct]} from the passive talents and the active buffs (spell ids)."""
+    out = {}
+    for sp in [x for x in spells(c) if passive(x)] + list(buffs):
+        one = {}                         # melee + ranged attack power of one spell count once
+        for stat, kind, v in stat_effects(sp):
+            k = (stat, 0 if kind == FLAT else 1)
+            one[k] = max(one.get(k, 0), v, key=abs)
+        for (stat, i), v in one.items():
+            out.setdefault(stat, [0, 0])[i] += v
+    return out
+
+
+def apply(value, m, stat):
+    flat, pct = m.get(stat, (0, 0))
+    return int((value + flat) * (100 + pct) / 100)
+
+
+def refresh(s):
+    """After a change of the talents: known spells, life and attributes again."""
+    import skills
+    c = s.hero
+    s.send(0x246, skills.spell_init(c))
+    fight = getattr(s, "combat", None)
+    if fight is not None:
+        fight.on_stats_changed()
+    log(f"GS talents: spells {spells(c)}, modifiers {mods(c)}")
 
 
 def block(c):
@@ -58,6 +133,7 @@ def on_learn_mastery(s, tree):
         characters.update(c["id"], mastery=tree, talents=c["talents"])
     log(f"GS talents: mastery {tree}")
     s.send(0x29c, struct.pack("<I", tree))
+    refresh(s)
 
 
 def can_learn(c, up):
@@ -76,6 +152,7 @@ def on_learn(s, up):
     characters.update(c["id"], talents=c["talents"])
     log(f"GS talents: learned {up} (tier {UPGRADES[up][1]})")
     s.send(0x294, struct.pack("<II", 1, up))
+    refresh(s)
 
 
 def on_reset(s):
@@ -84,3 +161,4 @@ def on_reset(s):
     characters.update(c["id"], talents=[])
     log("GS talents: reset")
     s.send(0x29e, block(c))
+    refresh(s)
