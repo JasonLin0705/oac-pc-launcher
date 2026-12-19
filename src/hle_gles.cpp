@@ -72,11 +72,23 @@ static void hle_glShaderSource(JitCtx& c) {
     const GLchar* one = src.c_str(); fp(sh, 1, &one, nullptr);
 }
 
+// The game copies GL_RENDERER (and others) into a 64-byte stack buffer (0x31a3e0): a long host
+// string, e.g. "AMD Radeon Graphics (radeonsi, renoir, ACO, DRM 3.64, 6.17.0-19-generic)", smashes
+// its stack. Vendor/renderer/version are cut to 47 characters.
+static const GLubyte* short_str(GLenum name, const char* s) {
+    static std::string cut[3];
+    int i = name == GL_VENDOR ? 0 : name == GL_RENDERER ? 1 : 2;
+    cut[i] = s ? s : "";
+    if (cut[i].size() > 47) cut[i].resize(47);
+    return (const GLubyte*)cut[i].c_str();
+}
+
 static const GLubyte* hle_getstring_impl(GLenum name) {
     static auto fp = glp<const GLubyte* (*)(GLenum)>("glGetString");
-    if (!g_desktop) return fp(name);
-    static std::string ver, ext;
-    if (name == GL_VERSION) { ver = std::string("OpenGL ES 2.0 (") + (const char*)fp(GL_VERSION) + ")"; return (const GLubyte*)ver.c_str(); }
+    bool small = name == GL_VENDOR || name == GL_RENDERER || name == GL_VERSION;
+    if (!g_desktop) return small ? short_str(name, (const char*)fp(name)) : fp(name);
+    static std::string ext;
+    if (name == GL_VERSION) return short_str(name, (std::string("OpenGL ES 2.0 (") + (const char*)fp(GL_VERSION) + ")").c_str());
     if (name == GL_SHADING_LANGUAGE_VERSION) return (const GLubyte*)"OpenGL ES GLSL ES 1.00";
     if (name == GL_EXTENSIONS) {
         if (ext.empty()) {
@@ -86,7 +98,7 @@ static const GLubyte* hle_getstring_impl(GLenum name) {
         }
         return (const GLubyte*)ext.c_str();
     }
-    return fp(name);
+    return small ? short_str(name, (const char*)fp(name)) : fp(name);
 }
 static void hle_glGetString(JitCtx& c) { c.ret((u64)hle_getstring_impl((GLenum)c.x(0))); }
 

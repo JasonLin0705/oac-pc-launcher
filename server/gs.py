@@ -125,6 +125,9 @@ class Session:
                 await self.w.drain()
         except (ConnectionError, ssl.SSLError) as e:
             log(f"GS errore connessione: {e!r}")
+        except Exception:  # noqa: BLE001  (a bug in a handler: log it, do not lose the trace)
+            import traceback
+            log(f"GS errore nel server:\n{traceback.format_exc()}")
         log(f"GS disconnesso {self.peer}")
         cb = getattr(self, "combat", None)
         if cb is not None:
@@ -350,6 +353,8 @@ def on_load_map_finish(s, p):
     chat.join(s)
     wildmounts.start(s)
     dungeon.on_loaded(s)
+    if mail.mailbox(c["id"]):    # the head mail icon: lit while a letter is unread
+        asyncio.get_running_loop().call_later(7, lambda: mail.of(s).send_list(8))
     teleport.on_loaded(s)      # after a teleport to another map
     cf = crafting.fields(c)       # the profession page reads them only from updates
     if cf:
@@ -458,12 +463,20 @@ async def on_socket(sock):
     await Session(reader, writer).run()
 
 
+SESSIONS = set()
+
+
 async def accept_loop(lsock):
     loop = asyncio.get_running_loop()
     while True:
         sock, _ = await loop.sock_accept(lsock)
         sock.setblocking(False)
-        asyncio.ensure_future(on_socket(sock))
+        # strong reference: the loop keeps tasks only weakly, and StreamReaderProtocol holds its
+        # reader by weakref, so a session waiting for data could be garbage-collected (seen with
+        # Python 3.12: "Task was destroyed but it is pending!", the client gets disconnected)
+        t = asyncio.ensure_future(on_socket(sock))
+        SESSIONS.add(t)
+        t.add_done_callback(SESSIONS.discard)
 
 
 class _Server:

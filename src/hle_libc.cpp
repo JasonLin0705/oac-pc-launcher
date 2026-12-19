@@ -453,7 +453,7 @@ static int my_sigaction(int, const void*, void*) { return 0; }
 static u64 my_signal(int, u64) { return 0; }
 static void my_abort() { logf("guest abort()"); hle_dump_stats(); fflush(stderr); _exit(134); }
 static void my_exit(int c) { logf("guest exit(%d)", c); _exit(c); }
-static void stack_chk_fail() { fatal("guest __stack_chk_fail"); }
+static void stack_chk_fail(JitCtx& c) { fatal("guest __stack_chk_fail (lr=%llx)", (unsigned long long)c.x(30)); }
 static void set_abort_msg(const char* m) { logf("abort message: %s", m); }
 static void cxa_pure_virtual() { fatal("pure virtual call"); }
 static int my_cxa_atexit(u64, u64, u64) { return 0; }
@@ -627,7 +627,7 @@ void hle_register_libc() {
     WF("__cxa_pure_virtual", cxa_pure_virtual);
     hle_reg("dl_iterate_phdr", hle_dl_iterate_phdr);
     hle_regw("__errno", +[]() { return guest_errno_ptr(); });
-    WF("__stack_chk_fail", stack_chk_fail);
+    hle_reg("__stack_chk_fail", stack_chk_fail);
     {
         static u64 guard = 0x5a5aa5a5deadbeefull;
         hle_reg_data("__stack_chk_guard", (u64)&guard);
