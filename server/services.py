@@ -40,6 +40,8 @@ def locate_answer(name):
     """Risposta di pandora/locate: come i server veri, "host:porta" senza schema."""
     if name.startswith("gllive"):
         return svc_url(name)
+    if name == "online_connectivity":   # the client asks it in plain HTTP: port 80 (-> 8080)
+        return f"{svc_host(name)}:80"
     return f"{svc_host(name)}:443"
 
 

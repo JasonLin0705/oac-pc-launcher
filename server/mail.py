@@ -11,7 +11,10 @@ Packets (libGame 4.2.5; str = u16 length + UTF-8 bytes):
      7  take the money: u32 char, u32 letter                             -> 0x50f 7 (u32 result, u32 letter)
      (also 0xb, 0xc, 0x11: not used here)
   S->C 0x50f  u32 command, then (parsed at 0x32f258):
-     0/8  u32 n (at most 20), n x (u32 letter, u32 kind, str sender, str subject, 4 x u32 (0x332d28))
+     0/8  u32 n (at most 20), n x (u32 letter, u32 kind, str sender, str subject, 4 x u32 (0x332d28)):
+          u32 read (1 = read: the head icon 0x2fe85c shows ui_head_mail_unread while any letter has
+          another value, ui_head_mail_readed when all are 1), u32 has attachments, u32 seconds left,
+          u32 send time (shown as "%Y-%m-%d %H:%M", 0x402f6c)
      1    u32 result (0x1000 = error), letter (0x332fe4):
           u32 id, u32 kind, u32 ?, u32 sender id, str sender, str subject, str text,
           u32 n attachments, u32 seconds left, u32 ?, u32 copper, u32 ?, u32 ?,
@@ -83,7 +86,7 @@ def deliver(to_id, from_id, from_name, title, body, money=0, its=(), kind=0):
     _clean(db)
     m = {"id": db["next_id"], "to": to_id, "from": from_id, "from_name": from_name, "kind": kind,
          "title": title, "body": body, "money": money, "items": list(its),
-         "expires": int(time.time()) + LIFETIME, "read": False}
+         "sent": int(time.time()), "expires": int(time.time()) + LIFETIME, "read": False}
     db["next_id"] += 1
     db["mails"].append(m)
     _save(db)
@@ -113,7 +116,8 @@ def _update(mail_id, fn):
 def list_record(m):
     left = max(0, m["expires"] - int(time.time()))
     d = struct.pack("<II", m["id"], m.get("kind", 0)) + pstr(m["from_name"]) + pstr(m["title"])
-    return d + struct.pack("<4I", 1 if (m["items"] or m["money"]) else 0, 1 if m["read"] else 0, left, m["money"])
+    sent = m.get("sent", m["expires"] - LIFETIME)
+    return d + struct.pack("<4I", 1 if m["read"] else 0, 1 if (m["items"] or m["money"]) else 0, left, sent)
 
 
 class Mail:
@@ -158,6 +162,7 @@ class Mail:
             if not m["read"]:
                 _update(mid, lambda db, x: x.__setitem__("read", True))
                 m["read"] = True
+                self.send_list(8)                  # the client's copy of the list: read flag for the head icon
             self.send_mail(m)
         elif cmd == 2:
             self.on_send(p)
