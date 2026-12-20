@@ -103,10 +103,12 @@ def on_loaded(s):
 # C->S 0x516 u64 npc (the speech-bubble button next to the target) -> S->C 0x517 u64 npc, u32 menu
 # (creature_proto col 56; handler 0x55eca8 opens UImgr+0x338). An option <link_menu=-1,...,script=N>
 # sends C->S 0x518 u64 npc, u32 N, u32; a <teleport=N,topzone,x,y,z,o,moneytype,moneycount> tag of
-# the same menu says where it goes (1.3 0x60c / 0x60d / 0x60e).
+# the same menu says where it goes (1.3 0x60c / 0x60d / 0x60e). A menu with options is not shown at
+# once: the client asks C->S 0x510 u64 npc and waits for S->C 0x511 u8 ok, u64 npc (on_menu_check).
 PROTO = {r[0]: r for r in tables.load("creature_proto")[1]}
 MENUS = {r[0]: r[1] for r in tables.load("String_Menu_en")[1]}
-CHAT_MENU = {r[0]: r[1] for r in tables.load("chat_menu")[1]}   # 4.2.5: proto menu -> String_Menu id
+CHAT_MENU_ROWS = {r[0]: r for r in tables.load("chat_menu")[1]}
+CHAT_MENU = {k: r[1] for k, r in CHAT_MENU_ROWS.items()}   # 4.2.5: proto menu -> String_Menu id
 _GO_TO = re.compile(r"take you (?:to|back to) (?:the )?(?:town of |village of |city of )?([A-Z][\w']+)")
 ZONE_MAP = {r[0]: r[3] for r in tables.load("zones")[1]}
 _TAG = re.compile("\x12teleport=([^\x13]*)")
@@ -152,10 +154,69 @@ def on_talk(s, cr):
     s.send(0x517, struct.pack("<QI", cr.guid, CHAT_MENU.get(menu, menu)))
 
 
+_OPTION = re.compile("\x12link_menu=([^\x13]*)\x13([^\x12]*)")
+# the "town center" teleport_spot rows of 4.2.5 ("Silence to Silence", "Cliffwatch to Silence"...):
+# where a Teleport Master's "I am lost. Can you give me a ride to the town center?" leads
+TOWN_CENTERS = [r for r in SPOTS.values() if 222 <= r[0] <= 253]
+
+
+def option_text(menu, link=None, script=None):
+    for m in _OPTION.finditer(menu_text(menu)):
+        kv = dict(part.split("=", 1) for part in m.group(1).split(",")[1:] if "=" in part)
+        target = m.group(1).split(",")[0]
+        if (link is not None and target == str(link)) or (script is not None and kv.get("script") == str(script)):
+            return m.group(2)
+    return ""
+
+
+def nearest(rows, map_id, pos):
+    rows = [r for r in rows if r[2] == map_id]
+    return min(rows, key=lambda r: (r[3] - pos[0]) ** 2 + (r[5] - pos[2]) ** 2) if rows else None
+
+
+def set_base(s, cr):
+    """Teleport Master: "OK, establish a base here": the hero's base becomes this town center."""
+    spot = nearest(TOWN_CENTERS, s.hero.get("map", 1), cr.pos) or nearest(SPOTS.values(), s.hero.get("map", 1), cr.pos)
+    if spot is None:
+        return
+    s.hero["base"] = spot[0]
+    characters.update(s.hero["id"], base=spot[0])
+    log(f"GS base set: {spot[1]}")
+
+
+def on_menu_link(s, cr, link, page):
+    """C->S 0x518 kind 1: a <link_menu=N> option whose page the client does not have. The page id
+    is chat_menu col N of the NPC's menu; when String_Menu has it the server sends it (0x517),
+    otherwise (4.2.5 Teleport Masters, page 3098) a "ride to the town center" is done here."""
+    menu = menu_of(cr.entry)
+    row = CHAT_MENU_ROWS.get(menu)
+    target = row[link] if row and 0 < link < len(row) else 0
+    if target and MENUS.get(target):
+        s.send(0x517, struct.pack("<QI", cr.guid, target))
+        return
+    text = option_text(menu, link=link).lower()
+    if "town center" in text:
+        spot = nearest(TOWN_CENTERS, s.hero.get("map", 1), cr.pos)
+        if spot is not None:
+            log(f"GS NPC {cr.entry}: ride to the town center ({spot[1]})")
+            go(s, spot[2], spot[3:6])
+            return
+    log(f"GS NPC {cr.entry}: link {link} (page {target}) not handled")
+
+
+def on_menu_check(s, cr):
+    """C->S 0x510 -> S->C 0x511 u8 ok, u64 npc (handler 0x55ed64 -> 0x4628b8): with ok = 1 and the
+    same npc the client shows the menu it parsed from 0x517 (UImgr+0x338, 0x5f8e20)."""
+    s.send(0x511, struct.pack("<BQ", 1, cr.guid))
+
+
 def on_menu_script(s, cr, script):
     import loot
     menu = menu_of(cr.entry)
     t = menu_teleports(menu).get(script)
+    if t is None and "establish a base" in option_text(menu, script=script).lower():
+        set_base(s, cr)
+        return
     if t is None:
         spot = spot_named_in(menu_text(menu), s.hero.get("map", 1)) if script == 1 else None
         if spot is None:
@@ -172,3 +233,71 @@ def on_menu_script(s, cr, script):
         loot.give_money(s, -price)
     map_id = ZONE_MAP.get(int(t.get("topzone", 0)), s.hero.get("map", 1))
     go(s, map_id, (t.get("x", 0.0), t.get("y", 0.0), t.get("z", 0.0)))
+
+
+# --- Portals on the ground (staticobject_proto kind 102: invisible zones / glowing circles) ------
+# The client sends nothing when the hero walks into one: the server watches the hero's position
+# (0x223/0x224) as in 1.3. Where each portal leads is not in the tables; it comes from the names of
+# the teleport_spot rows placed next to it: (map, object proto) -> teleport_spot.
+PORTALS = {
+    (1, 181): 35, (13, 180): 36,            # High Forest <-> Greenmont (main city)
+    (1, 206): 43, (15, 205): 44,            # Swamp Eye: entrance / exit
+    (1, 209): 46, (14, 208): 45,            # Knahswahs
+    (4, 220): 48, (17, 219): 49,            # Eristar Temple (219 also from the throne)
+    (4, 284): 53, (18, 285): 54,            # Sailen: The Lower City
+    (4, 307): 60, (19, 306): 61,            # Sailen: The Palace
+    (19, 308): 62, (19, 309): 63,           # Sailen Palace: well <-> path
+    (20, 332): 65, (20, 331): 64,           # Caligula Skygarden: to the king / away from him
+    (22, 350): 77,                          # Eidolon's Horizon -> map
+    (22, 338): 75, (22, 336): 74, (22, 337): 72,
+    (22, 364): 71, (22, 365): 73,
+    (1, 462): 120, (1, 465): 120,           # Silence: The Insane in Arcadian (the circle by the town)
+    (29, 462): 121, (29, 722): 121,         # ... and back to Silence
+    (6, 435): 114, (25, 434): 115,          # Ziggurat
+    (6, 437): 117,                          # Abyss
+    (13, 522): 126, (32, 722): 125,         # Ruin of Vliya
+    (33, 722): 128,                         # Fate of Collapse -> Greenmont
+    (34, 722): 133,                         # Khalin's Rebirth -> High Forest
+    (1, 659): 152, (39, 722): 153,          # Flare Risen: Chasing Shadow
+    (40, 722): 163, (41, 722): 166, (42, 722): 178,
+    (45, 1135): 331, (62, 1136): 332,       # Ghost dungeon
+    (38, 930): 221, (50, 929): 220,         # New Land: Eve
+}
+PORTAL_RADIUS = 4.0         # m on the x/z plane
+PORTAL_HEIGHT = 8.0
+
+
+def _portal_spawns():
+    import objects
+    return [(r[2], (r[3], r[4], r[5]), PORTALS[(r[2], r[1])]) for r in objects._SPAWNS
+            if (r[2], r[1]) in PORTALS and PORTALS[(r[2], r[1])] in SPOTS]
+
+
+_PORTAL_SPAWNS = _portal_spawns()
+
+
+def portal_at(map_id, pos):
+    x, y, z = pos
+    for m, (px, py, pz), spot in _PORTAL_SPAWNS:
+        if m == map_id and (px - x) ** 2 + (pz - z) ** 2 <= PORTAL_RADIUS ** 2 and abs(py - y) <= PORTAL_HEIGHT:
+            return spot
+    return None
+
+
+def on_move(s):
+    """Every position of the hero: a portal fires only after the hero has been out of all of them
+    (no ping-pong when it arrives on the exit circle of a dungeon, or logs in on one)."""
+    c = s.hero
+    if getattr(s, "teleport_then", None) is not None:
+        s.portal_armed = False
+        return
+    spot = portal_at(c.get("map", 1), c.get("pos", (0, 0, 0)))
+    if spot is None:
+        s.portal_armed = True
+        return
+    if not getattr(s, "portal_armed", False):
+        return
+    s.portal_armed = False
+    row = SPOTS[spot]
+    log(f"GS portal -> {row[1]} (map {row[2]})")
+    go(s, row[2], row[3:6])

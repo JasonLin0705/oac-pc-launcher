@@ -429,6 +429,7 @@ def on_move(s, p, moving):
             s.crafting.on_move()
         if getattr(s, "usable", None):
             s.usable.on_move()
+        teleport.on_move(s)
         if not moving:
             characters.update(c["id"], pos=c["pos"], facing=o)
 
@@ -755,15 +756,31 @@ def on_npc_talk(s, p):
         teleport.on_talk(s, cr)
 
 
+@handler(0x510)
+def on_npc_menu_check(s, p):
+    """C->S 0x510 u64 npc (0x597a2c): sent instead of showing a dialog menu that has action options
+    (the teleport masters' destinations); the client opens it only on S->C 0x511."""
+    cr = getattr(s, "creatures", {}).get(struct.unpack_from("<Q", p)[0]) if len(p) >= 8 else None
+    if cr is not None:
+        teleport.on_menu_check(s, cr)
+
+
 @handler(0x518)
 def on_npc_script(s, p):
-    """C->S 0x518 u64 npc, u32 script, u32: an action option of an NPC dialog menu."""
+    """C->S 0x518 u64 npc, u32 n, u32 kind, u32 menu: an option of an NPC dialog menu. kind 2: an
+    action <link_menu=-1,...,script=n>; kind 1: a link <link_menu=n> to another page that the
+    client does not have (menu = the String_Menu page it was on)."""
     if len(p) < 12:
         return
-    npc, script = struct.unpack_from("<QI", p)
+    npc, n = struct.unpack_from("<QI", p)
+    kind, page = struct.unpack_from("<II", p, 12) if len(p) >= 20 else (2, 0)
     cr = getattr(s, "creatures", {}).get(npc)
-    if cr is not None:
-        teleport.on_menu_script(s, cr, script)
+    if cr is None:
+        return
+    if kind == 1:
+        teleport.on_menu_link(s, cr, n, page)
+    else:
+        teleport.on_menu_script(s, cr, n)
 
 
 @handler(0x501)
