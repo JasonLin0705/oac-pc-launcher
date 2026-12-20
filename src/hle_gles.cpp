@@ -168,6 +168,31 @@ static void hle_glCompressedTexImage2D(JitCtx& c) {
     p_glCompressedTexImage2D(target, level, fmt, w, h, border, sz, data);
 }
 
+// ---------------------------------------------------------------- window stretch
+// The game always renders at its start size (1280x720). When the window has another size, the
+// viewport and scissor of the default framebuffer are scaled to it, so the picture stretches to
+// fill the window instead of keeping a 1280x720 corner (or black bars). Off-screen framebuffers
+// keep the game's own coordinates.
+static int g_game_w = 1280, g_game_h = 720, g_win_w = 1280, g_win_h = 720;
+static bool g_fb0 = true;
+static GLint g_vp[4] = {0, 0, 1280, 720}, g_sc[4] = {0, 0, 1280, 720};
+static void sx4(const GLint* in, GLint* out, bool scale) {
+    if (!scale || (g_win_w == g_game_w && g_win_h == g_game_h)) { memcpy(out, in, 4 * sizeof(GLint)); return; }
+    long long x0 = (long long)in[0] * g_win_w / g_game_w, y0 = (long long)in[1] * g_win_h / g_game_h;
+    long long x1 = (long long)(in[0] + in[2]) * g_win_w / g_game_w, y1 = (long long)(in[1] + in[3]) * g_win_h / g_game_h;
+    out[0] = (GLint)x0; out[1] = (GLint)y0; out[2] = (GLint)(x1 - x0); out[3] = (GLint)(y1 - y0);
+}
+static void apply_vp() {
+    static auto vp = glp<void (*)(GLint, GLint, GLsizei, GLsizei)>("glViewport");
+    static auto sc = glp<void (*)(GLint, GLint, GLsizei, GLsizei)>("glScissor");
+    GLint v[4], s[4]; sx4(g_vp, v, g_fb0); sx4(g_sc, s, g_fb0);
+    vp(v[0], v[1], v[2], v[3]); sc(s[0], s[1], s[2], s[3]);
+}
+void gles_set_sizes(int game_w, int game_h, int win_w, int win_h) {
+    g_game_w = game_w; g_game_h = game_h; g_win_w = win_w; g_win_h = win_h;
+    apply_vp();
+}
+
 static void* (*p_map)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
 static void* (*p_mapoes)(GLenum, GLenum);
 static GLboolean (*p_unmap)(GLenum);
@@ -190,6 +215,30 @@ void hle_register_gles() {
     GL(glUniform1i); GL(glUniform1iv); GL(glUniform2fv); GL(glUniform2iv); GL(glUniform3fv); GL(glUniform3iv); GL(glUniform4f);
     GL(glUniform4fv); GL(glUniform4iv); GL(glUniformMatrix4fv); GL(glUseProgram); GL(glVertexAttrib4f); GL(glVertexAttribPointer);
     GL(glViewport);
+    hle_reg("glViewport", [](JitCtx& c) {
+        for (int i = 0; i < 4; i++) g_vp[i] = (GLint)c.x(i);
+        static auto vp = glp<void (*)(GLint, GLint, GLsizei, GLsizei)>("glViewport");
+        GLint v[4]; sx4(g_vp, v, g_fb0); vp(v[0], v[1], v[2], v[3]);
+    });
+    hle_reg("glScissor", [](JitCtx& c) {
+        for (int i = 0; i < 4; i++) g_sc[i] = (GLint)c.x(i);
+        static auto sc = glp<void (*)(GLint, GLint, GLsizei, GLsizei)>("glScissor");
+        GLint v[4]; sx4(g_sc, v, g_fb0); sc(v[0], v[1], v[2], v[3]);
+    });
+    hle_reg("glBindFramebuffer", [](JitCtx& c) {
+        static auto bf = glp<void (*)(GLenum, GLuint)>("glBindFramebuffer");
+        GLenum target = (GLenum)c.x(0); GLuint fb = (GLuint)c.x(1);
+        bf(target, fb);
+        bool fb0 = fb == 0;
+        if (fb0 != g_fb0) { g_fb0 = fb0; apply_vp(); }
+    });
+    hle_reg("glGetIntegerv", [](JitCtx& c) {
+        static auto gi = glp<void (*)(GLenum, GLint*)>("glGetIntegerv");
+        GLenum pname = (GLenum)c.x(0); GLint* out = (GLint*)c.x(1);
+        if (pname == GL_VIEWPORT) { memcpy(out, g_vp, sizeof g_vp); return; }
+        if (pname == GL_SCISSOR_BOX) { memcpy(out, g_sc, sizeof g_sc); return; }
+        gi(pname, out);
+    });
     hle_reg("glCompressedTexImage2D", hle_glCompressedTexImage2D);
     hle_reg("glShaderSource", hle_glShaderSource); hle_reg("glGetString", hle_glGetString);
     hle_reg("glClearDepthf", [](JitCtx& c) {

@@ -16,12 +16,17 @@
 const char* kPkg = "com/gameloft/android/ANMP/GloftMMHM";
 static SDL_Window* g_win = nullptr;
 static SDL_GLContext g_gl = nullptr;
-static int g_w = 1280, g_h = 720;
+static int g_w = 1280, g_h = 720;            // window size
+static const int g_gw = 1280, g_gh = 720;     // size the game renders at (stretched to the window)
 void gles_set_desktop(bool desktop);
+void gles_set_sizes(int game_w, int game_h, int win_w, int win_h);
+// window pixel -> game pixel
+static u64 gx(int x) { return (u64)(g_w ? (long long)x * g_gw / g_w : x); }
+static u64 gy(int y) { return (u64)(g_h ? (long long)y * g_gh / g_h : y); }
 
 void platform_message(const char* title, const char* text) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, text, nullptr); }
 void platform_swap() { SDL_GL_SwapWindow(g_win); }
-void platform_get_size(int& w, int& h) { w = g_w; h = g_h; }
+void platform_get_size(int& w, int& h) { w = g_gw; h = g_gh; }
 
 // ------------------------------------------------------------- soft keyboard
 // Mirrors com.gameloft...GloftMMHM.c: the game opens it with setKeyboard(mode != 0), polls
@@ -71,6 +76,7 @@ static u64 inst(const char* cls) {
 
 int platform_run(LoadedModule& game) {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) fatal("SDL_Init: %s", SDL_GetError());
+    if (const char* ws = getenv("OAC_WINDOW")) sscanf(ws, "%dx%d", &g_w, &g_h);   // initial window size
     if (getenv("OAC_ES_DRIVER")) SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");
     // Prefer a real GLES 2 context; fall back to desktop GL (compatibility profile) where the
     // driver offers no ES contexts (some Windows drivers, Wine). hle_gles adapts the calls.
@@ -129,9 +135,9 @@ int platform_run(LoadedModule& game) {
     logf("GLResLoader.nativeInit done");
     jni_call_native(N("MainActivity", "nativeInit"), activity);
     logf("MainActivity.nativeInit done");
-    jni_call_native(N("GameRenderer", "nativeStart"), cls_rend, {1, (u64)g_w, (u64)g_h, 0 /*language*/});
+    jni_call_native(N("GameRenderer", "nativeStart"), cls_rend, {1, (u64)g_gw, (u64)g_gh, 0 /*language*/});
     logf("nativeStart done");
-    jni_call_native(N("GameRenderer", "nativeResize"), cls_rend, {(u64)g_w, (u64)g_h});
+    jni_call_native(N("GameRenderer", "nativeResize"), cls_rend, {(u64)g_gw, (u64)g_gh});
     // MainActivity.onResume
     u64 view = inst("GameGLSurfaceView");
     jni_call_native(N("GameGLSurfaceView", "nativeResume"), view);
@@ -142,7 +148,10 @@ int platform_run(LoadedModule& game) {
 
     auto glClear_ = (void (*)(unsigned))SDL_GL_GetProcAddress("glClear");
     auto glViewport_ = (void (*)(int, int, int, int))SDL_GL_GetProcAddress("glViewport");
-    glViewport_(0, 0, g_w, g_h);
+    (void)glViewport_;
+    SDL_GetWindowSize(g_win, &g_w, &g_h);
+    auto set_sizes = [&] { int dw, dh; SDL_GL_GetDrawableSize(g_win, &dw, &dh); gles_set_sizes(g_gw, g_gh, dw, dh); };
+    set_sizes();
     bool running = true, mouse_down = false;
     u64 frame = 0;
     while (running) {
@@ -151,13 +160,13 @@ int platform_run(LoadedModule& game) {
             switch (e.type) {
             case SDL_QUIT: running = false; break;
             case SDL_MOUSEBUTTONDOWN:
-                if (e.button.button == SDL_BUTTON_LEFT) { mouse_down = true; jni_call_native(N("MainActivity", "nativeTouchPressed"), activity, {(u64)e.button.x, (u64)e.button.y, 0}); }
+                if (e.button.button == SDL_BUTTON_LEFT) { mouse_down = true; jni_call_native(N("MainActivity", "nativeTouchPressed"), activity, {gx(e.button.x), gy(e.button.y), 0}); }
                 break;
             case SDL_MOUSEMOTION:
-                if (mouse_down) jni_call_native(N("MainActivity", "nativeTouchMoved"), activity, {(u64)e.motion.x, (u64)e.motion.y, 0});
+                if (mouse_down) jni_call_native(N("MainActivity", "nativeTouchMoved"), activity, {gx(e.motion.x), gy(e.motion.y), 0});
                 break;
             case SDL_MOUSEBUTTONUP:
-                if (e.button.button == SDL_BUTTON_LEFT) { mouse_down = false; jni_call_native(N("MainActivity", "nativeTouchReleased"), activity, {(u64)e.button.x, (u64)e.button.y, 0}); }
+                if (e.button.button == SDL_BUTTON_LEFT) { mouse_down = false; jni_call_native(N("MainActivity", "nativeTouchReleased"), activity, {gx(e.button.x), gy(e.button.y), 0}); }
                 break;
             case SDL_TEXTINPUT: kb_type(e.text.text); break;
             case SDL_KEYDOWN:
@@ -168,15 +177,16 @@ int platform_run(LoadedModule& game) {
                 break;
             case SDL_WINDOWEVENT:
                 if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+                    // the game keeps its 1280x720 layout; the picture is stretched to the window
                     g_w = e.window.data1; g_h = e.window.data2;
-                    glViewport_(0, 0, g_w, g_h);
-                    jni_call_native(N("GameRenderer", "nativeResize"), cls_rend, {(u64)g_w, (u64)g_h});
+                    set_sizes();
+                    logf("window resized to %dx%d", g_w, g_h);
                 }
                 break;
             }
         }
         if (const char* at = getenv("OAC_AUTOTAP")) {
-            int every = 0, tx = g_w / 2, ty = g_h / 2; sscanf(at, "%d,%d,%d", &every, &tx, &ty);
+            int every = 0, tx = g_gw / 2, ty = g_gh / 2; sscanf(at, "%d,%d,%d", &every, &tx, &ty);
             if (every > 0 && frame > 0 && frame % every == 0) {
                 logf("autotap at frame %llu (%d,%d)", (unsigned long long)frame, tx, ty);
                 jni_call_native(N("MainActivity", "nativeTouchPressed"), activity, {(u64)tx, (u64)ty, 0});
@@ -281,7 +291,7 @@ int platform_run(LoadedModule& game) {
                 }
             }
             dx = dx > 0 ? 1 : dx < 0 ? -1 : 0; dy = dy > 0 ? 1 : dy < 0 ? -1 : 0;
-            int cx = 200 * g_w / 1280, cy = 560 * g_h / 720, r = 110 * g_h / 720;
+            int cx = 200, cy = 560, r = 110;   // game coordinates
             if (dx || dy) {
                 int tx = cx + (int)(dx * r * (dy ? 0.7071f : 1.f)), ty = cy + (int)(dy * r * (dx ? 0.7071f : 1.f));
                 if (!held) {   // finger down on the joystick centre; the push follows next frame
@@ -304,6 +314,11 @@ int platform_run(LoadedModule& game) {
                 jni_call_native(N("GameRenderer", "onKeyboardFinish"), cls_rend, {(u64)jstr(platform_kb_text())});
                 platform_kb_close();
             }
+        }
+        // OAC_RESIZE="frame:WxH" resizes the window (scripted tests)
+        if (const char* rs = getenv("OAC_RESIZE")) {
+            unsigned long long f; int w, h;
+            if (sscanf(rs, "%llu:%dx%d", &f, &w, &h) == 3 && frame == f) SDL_SetWindowSize(g_win, w, h);
         }
         if (frame == 60) jni_call_native(N("PackageUtils_JNIBridge", "SetConnectionType"), cls_bridge, {1});
         auto t0 = std::chrono::steady_clock::now();
