@@ -30,8 +30,11 @@ ANY_BAG_SLOT = 0xffffffff
 
 # look fields of the hero (1.3 fields + 1): position -> field, filled with the item entry
 # (1.3: 0 head 37, 2 shoulders 38, 3 shirt 39, 4 chest 40, 5 legs 41, 6 feet 42, 7 hands 43,
-# 12 cloak 44, 13 main hand 45, 14 off hand 47, 15 ranged 49)
-VISIBLE_FIELDS = {0: 38, 2: 39, 3: 40, 4: 41, 5: 42, 6: 43, 7: 44, 12: 45, 13: 46, 14: 48, 15: 50}
+# 12 cloak 44, 13 main hand 45, 14 off hand 47, 15 ranged 49); the four appearance slots 16..19
+# (wings, head, back, feet effects: items.tbl slot type 23..26) are the 4 fields the 4.2.5 look
+# packet has more than the 1.3 one: 51..54
+VISIBLE_FIELDS = {0: 38, 2: 39, 3: 40, 4: 41, 5: 42, 6: 43, 7: 44, 12: 45, 13: 46, 14: 48, 15: 50,
+                  16: 51, 17: 52, 18: 53, 19: 54}
 
 
 def row(it):
