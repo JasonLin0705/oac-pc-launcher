@@ -28,6 +28,7 @@ import characters
 import auras
 import equipment
 import power
+import procs
 import talents
 from common import log
 
@@ -40,6 +41,8 @@ TEST_DMG = float(os.environ.get("OAC_TEST_DMG", "1"))   # tests: damage multipli
 MOB_TEST_DMG = float(os.environ.get("OAC_TEST_MOB_DMG", "1"))   # tests: damage multiplier of monsters
 TEST_AURA = int(os.environ.get("OAC_TEST_AURA", "0"))   # tests: every cast also applies this spell's auras
 FREE_CAST = os.environ.get("OAC_TEST_FREE_CAST") == "1"   # tests: spells cost no rage/mana/energy
+if os.environ.get("OAC_TEST_PROC"):                         # tests: chance in % of every talent proc
+    procs.TEST_CHANCE = float(os.environ["OAC_TEST_PROC"])
 
 
 def melee_hit(attacker, victim, dmg, crit=False):
@@ -220,6 +223,8 @@ class Combat:
         log(f"GS {cr.guid:#x} colpisce l'eroe: {dmg} (vita {self.hp}/{self.max_hp})")
         if self.dead:
             self.hero_died(cr)
+        else:
+            procs.fire(self, procs.MELEE_TAKEN | procs.DAMAGE_TAKEN, cr)
 
     def hero_died(self, killer):
         log(f"GS l'eroe e' morto (ucciso da {killer.guid:#x})")
@@ -292,6 +297,7 @@ class Combat:
                 if self.in_range(cr):
                     crit = random.random() < self.crit_chance()
                     self.hit(cr, int(self.damage() * (1.5 if crit else 1)), crit)
+                    procs.fire(self, procs.MELEE_DONE, cr)
                 await asyncio.sleep(SWING_S)
         except asyncio.CancelledError:
             return
@@ -388,6 +394,7 @@ class Combat:
             self.s.send(0x24b, struct.pack("<QIIf", self.hero_guid(), spell, 0, 0.0)
                         + target_struct(self.hero_guid(), tuple(self.hero["pos"])) + b"\0")
             self.auras.apply(spell, None, self.hero.get("level", 1))
+            procs.fire(self, procs.SPELL_CAST, None, spell)
             return
         tgt = target_struct(cr.guid, cr.pos) if cr else target_struct(self.hero_guid(), tuple(self.hero["pos"]))
         self.s.send(0x24b, struct.pack("<QIIf", self.hero_guid(), spell, 0, 0.0) + tgt + b"\0")
@@ -401,6 +408,11 @@ class Combat:
                     self.auras.apply(spell, cr, level)
                 else:
                     self.auras.apply(spell, None, level)
-            self.start_auto(cr.guid)
+                procs.fire(self, procs.SPELL_CAST | procs.SPELL_HIT, cr, spell)
+            else:
+                procs.fire(self, procs.SPELL_CAST, cr, spell)
+            if cr.hp > 0:
+                self.start_auto(cr.guid)
         else:
             self.auras.apply(spell, None, level)      # spells on the hero (heal over time, shield)
+            procs.fire(self, procs.SPELL_CAST, None, spell)

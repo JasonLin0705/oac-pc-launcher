@@ -5,7 +5,8 @@ description, spell_effect col 22):
   on the target creature   "Periodic Damage" (base x (1 + 5% x level) each tick),
                            Stun / Sleep / Fear (the creature does not attack for the duration)
   on the hero              "Periodic Health" (base x (1 + 10% x level) each tick),
-                           "Energy Field" (shield: absorbs base x (1 + 10% x level) damage),
+                           "Energy Field" (shield: absorbs base x (1 + 10% x level) damage;
+                           base 9999999 = no limit, col 11 = PCT of damage taken, e.g. -30),
                            Modifier / Modify ...: icon; attribute modifiers on the hero count
                            while the aura lasts (buffs, talents.mods)
 Icons (4.2.5):
@@ -23,6 +24,7 @@ from common import log
 SPELLS = {r[0]: r for r in tables.load("spell_new")[1]}
 EFFECTS = {r[0]: r for r in tables.load("spell_effect")[1]}
 AURA_ADD, AURA_REMOVE = 0x2b6, 0x2b8
+UNLIMITED = 9999999      # Energy Field base: not a shield, a change of the damage taken
 
 
 def aura_effects(spell):
@@ -58,6 +60,7 @@ class Auras:
         self.s = s
         self.shield = 0
         self.shield_spell = None
+        self.reduce = {}         # spell -> (end, PCT): damage taken changed while it lasts
         self.tasks = []
         self.buffs = {}          # spell -> end (monotonic): modifiers on the hero (talents.mods)
 
@@ -97,6 +100,12 @@ class Auras:
             elif k == "buff":
                 on_hero = True
                 buff = buff or e[4] in (1, 11)
+            elif k == "shield" and base >= UNLIMITED:    # e.g. Bolstering Charge: 30% less damage
+                pct = struct.unpack("<i", struct.pack("<I", e[11] & 0xffffffff))[0]
+                self.reduce[spell] = (time.monotonic() + dur / 1000, pct)
+                self.spawn(self.hide_hero_later(spell, dur / 1000))
+                on_hero = True
+                log(f"GS   {r[3]}: damage taken {pct:+d}% for {dur / 1000:.0f} s")
             elif k == "shield" and base > 0:
                 self.shield = talents.modify(hero, spell, talents.ABSORB, int(base * (1 + 0.1 * level)))
                 self.shield_spell = spell
@@ -165,8 +174,21 @@ class Auras:
             self.hide(self.s.hero_guid, self.shield_spell)
         self.shield, self.shield_spell = 0, None
 
+    async def hide_hero_later(self, spell, secs):
+        try:
+            await asyncio.sleep(secs)
+            if self.reduce.get(spell, (0,))[0] <= time.monotonic():
+                self.reduce.pop(spell, None)
+                self.hide(self.s.hero_guid, spell)
+        except asyncio.CancelledError:
+            pass
+
     def absorb(self, dmg):
-        """Damage to the hero left after the shield."""
+        """Damage to the hero left after the damage reductions and the shield."""
+        now = time.monotonic()
+        pct = sum(p for end, p in self.reduce.values() if end > now)
+        if pct:
+            dmg = max(0, int(dmg * (100 + pct) / 100))
         if self.shield <= 0:
             return dmg
         taken = min(self.shield, dmg)
