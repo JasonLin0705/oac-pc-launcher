@@ -63,6 +63,7 @@ class Auras:
         self.reduce = {}         # spell -> (end, PCT): damage taken changed while it lasts
         self.tasks = []
         self.buffs = {}          # spell -> end (monotonic): modifiers on the hero (talents.mods)
+        self.active = {}         # spell -> end: every aura on the hero (talent procs that need one)
 
     def active_buffs(self):
         now = time.monotonic()
@@ -118,6 +119,7 @@ class Auras:
             self.s.combat.on_stats_changed()
             self.spawn(self.end_buff(spell, dur / 1000))
         if on_hero:
+            self.active[spell] = time.monotonic() + dur / 1000
             self.show(self.s.hero_guid, spell, dur)
         if on_cr:
             self.show(cr.guid, spell, dur)
@@ -169,7 +171,14 @@ class Auras:
         if self.shield_spell == spell:
             self.drop_shield()
 
+    def on_hero(self, spell):
+        """Is this spell's aura on the hero now?"""
+        if spell == self.shield_spell and self.shield <= 0:
+            return False
+        return self.active.get(spell, 0) > time.monotonic()
+
     def drop_shield(self):
+        self.active.pop(self.shield_spell, None)
         if self.shield_spell:
             self.hide(self.s.hero_guid, self.shield_spell)
         self.shield, self.shield_spell = 0, None

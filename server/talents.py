@@ -39,6 +39,7 @@ from common import log
 CLASSES = {r[0]: r for r in tables.load("character_class")[1]}
 UPGRADES = {r[0]: r for r in tables.load("spell_talent_upgrade")[1]}
 SPELLS = {r[0]: r for r in tables.load("spell_new")[1]}
+TEXTS = {r[0]: r[1].rstrip("\0") for r in tables.load("String_Talent_en")[1]}
 EFFECTS = {r[0]: r for r in tables.load("spell_effect")[1]}
 SKILLS = {}
 for _r in tables.load("spell_talent_skills")[1]:

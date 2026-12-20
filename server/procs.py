@@ -6,7 +6,10 @@ A passive talent spell (talents.spells) with an 'Aura' effect 'Trigger Spell' (s
          1 | 4    the hero's normal (melee) attack        2        a melee attack on the hero
          16384    any damage taken by the hero            1 << 28  the hero casts a spell
          1 << 15, 1 << 17, 1 << 19   a spell of the hero hits
-  col 12..19 extra conditions (an aura that must be active...): those procs are left out for now.
+  col 12..19 extra conditions: col 12 or 14 = a spell whose aura must be on the hero (Entrancing
+  Void: while Bottomless Void is active); col 17 = 14: the hero's life under the % the talent's text
+  gives ("your HP is under 35%": not found elsewhere in the data); col 16 = an aura state on the hero
+  (27 stun...), never true here as the hero cannot be stunned yet.
 Conditions of the triggered spell (spell_new): col 71/72 = 1 target life below col 72 %, 3 the hero's
 life below col 72 % (e.g. Indomitability: under 31%), other kinds (2, 4 aura states) are not done:
 the spell does not trigger; col 17 = its cooldown in ms (Indomitability: once every 2 minutes).
@@ -22,6 +25,7 @@ What the server does with the triggered spell: 'Damage' to the target (col 9), w
 then its auras (auras.Auras.apply: damage over time, stun, buffs, shields...).
 """
 import random
+import re
 import time
 
 import talents
@@ -35,8 +39,38 @@ SPELL_HIT = (1 << 15) | (1 << 17) | (1 << 19)
 TEST_CHANCE = None      # tests: a fixed chance in % for every proc
 
 
+LIFE_TEXT = re.compile(r"HP is (?:under|lower than|below) (\d+)%", re.I)
+
+
+def life_from_text(spell):
+    """The life threshold written in the text of the talent that gives this spell."""
+    for up, spells in talents.SKILLS.items():
+        if spell in spells and up in talents.UPGRADES:
+            m = LIFE_TEXT.search(talents.TEXTS.get(talents.UPGRADES[up][7], ""))
+            if m:
+                return int(m.group(1))
+    return None
+
+
+def condition(sp, e):
+    """What an effect with col 12..19 needs: {"aura": spell, "life": %}; None if we cannot tell."""
+    need = {}
+    if e[16] or any(e[i] for i in (13, 15, 18, 19)):
+        return None
+    if e[12] or e[14]:
+        need["aura"] = e[12] or e[14]
+    if e[17] == 14:
+        life = life_from_text(sp)
+        if life is None:
+            return None
+        need["life"] = life
+    elif e[17]:
+        return None
+    return need
+
+
 def procs(c):
-    """[(when, chance, spell, mask)] of the hero's talents."""
+    """[(when, chance, spell, mask, needs)] of the hero's talents."""
     out = []
     for sp in talents.spells(c):
         if not talents.passive(sp):
@@ -46,11 +80,14 @@ def procs(c):
             e = talents.EFFECTS.get(e)
             if e is None or e[21] != "Aura" or e[7] != 15 or e[11] not in talents.SPELLS:
                 continue
-            if any(e[12:20]) or not e[20] or e[9] <= 0:
+            if not e[20] or e[9] <= 0:
                 continue
-            if e[20] & (MELEE_TAKEN | DAMAGE_TAKEN) and e[9] >= 100 and not guarded(e[11]):
-                continue    # "when your life is under 25%": the threshold is not in the data we read
-            out.append((e[20], e[9], e[11], r[talents.MASK]))
+            need = condition(sp, e) if any(e[12:20]) else {}
+            if need is None:
+                continue
+            if e[20] & (MELEE_TAKEN | DAMAGE_TAKEN) and e[9] >= 100 and not need and not guarded(e[11]):
+                continue    # a hidden condition: it would trigger on every hit
+            out.append((e[20], e[9], e[11], r[talents.MASK], need))
     return out
 
 
@@ -108,14 +145,20 @@ def fire(fight, when, cr=None, spell=None):
     """Something happened (when = MELEE_DONE...): the talents that trigger on it."""
     c = fight.hero
     target = talents.SPELLS.get(spell) if spell else None
-    for flags, chance, trig, mask in procs(c):
-        if not flags & when:
+    done = set()                     # two talent spells can give the same proc (Entrancing Void)
+    for flags, chance, trig, mask, need in procs(c):
+        if not flags & when or trig in done:
+            continue
+        if "aura" in need and not fight.auras.on_hero(need["aura"]):
+            continue
+        if "life" in need and pct(fight.hp, fight.max_hp) >= need["life"]:
             continue
         if spell is not None and any(mask) and (target is None
                                                  or not any(a & b for a, b in zip(mask, target[talents.MASK]))):
             continue
         if trig == spell or not roll(chance):
             continue
+        done.add(trig)
         cast(fight, trig, cr)
 
 
