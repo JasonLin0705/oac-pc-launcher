@@ -280,7 +280,10 @@ class Quests:
     def entry(self, q):
         r = QUESTS[q]
         k = self.kills(q) or [0] * 4
-        d = struct.pack("<IIBIIB", r[C_LEVEL], 0, 0, 0, 0, 0)
+        # u32 (+0x3ac), u32 level (+0x3b0, the [n] of the log), u8, u32, u32 (+0xc4), u8 1 = can be
+        # handed in (+0xa, 0x331e38): then the map icon and the arrow on the ground lead to the
+        # hand-in zone (col 23), else to the zones of the objectives not done yet (0x331c60)
+        d = struct.pack("<IIBIIB", 0, r[C_LEVEL], 0, 0, 0, 1 if self.complete(q) else 0)
         d += struct.pack("<III", r[C_TITLE], r[C_OBJECTIVE], r[C_LOG])
         for o in objectives(q):
             # u32 killed (+0x10), u32 (+0x30), u32 collected (+0x20), u32 item, u32 items needed, u32,
