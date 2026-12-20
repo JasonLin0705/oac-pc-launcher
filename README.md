@@ -48,8 +48,9 @@ On first start the launcher extracts `libGame.so` and the fonts from your APK in
 `gamedata/`. Saves and settings also live in `gamedata/` (`data/`, `sdcard/`, `prefs.txt`).
 
 Controls: the mouse acts as a finger (click = tap, drag = swipe); **WASD or the arrow keys
-move the hero** (they push the on-screen joystick, so the mouse can still turn the camera);
-the keyboard types into the game's text fields (Enter confirms).
+move the hero** (they push the on-screen joystick) and **Space presses the jump button**.
+Each of them is a separate finger, so you can run, jump and drag the camera with the mouse
+at the same time; the keyboard types into the game's text fields (Enter confirms).
 
 ### Server
 
@@ -79,6 +80,7 @@ or set `OAC_NO_SERVER=1`.
 | `OAC_NO_SERVER=1` | do not start the bundled server |
 | `OAC_TAPS` / `OAC_KEYS` | scripted taps (`frame:x,y;...`) and typing (`frame:text;...`) for tests |
 | `OAC_WASD` | scripted movement keys for tests (`frame:wa@frames;...`) |
+| `OAC_JUMP` / `OAC_JUMP_AT` | scripted jump key for tests (`frame@frames;...`) / jump button position (`x,y`, game coordinates) |
 | `OAC_FDLOG=1` | log `socket()`/`close()` |
 | `OAC_JAVALOG=1` | log every call from native code into the emulated Java side |
 | `OAC_SHOT_EVERY=N` | dump every N-th frame as `.rgba` (convert with `tools/rgba2png.py`) |

@@ -261,7 +261,7 @@ int platform_run(LoadedModule& game) {
                 unsigned long long f; int n = 0;
                 if (sscanf(p, "%llu:%n", &f, &n) != 1 || !n) break;
                 p += n; const char* e2 = strchr(p, ';'); std::string t(p, e2 ? e2 - p : strlen(p));
-                if (frame == f) { logf("keys at frame %llu: %s", f, t.c_str()); kb_type(t.c_str()); kb_enter(); }
+                if (frame == f) { logf("keys at frame %llu: %s", f, t.c_str()); platform_kb_set_text(""); kb_type(t.c_str()); kb_enter(); }
                 p += t.size(); while (*p == ';' || *p == ' ') p++;
             }
         }
@@ -304,6 +304,32 @@ int platform_run(LoadedModule& game) {
             } else if (held) {
                 held = false;
                 jni_call_native(N("MainActivity", "nativeTouchReleased"), activity, {(u64)hx, (u64)hy, 1});
+            }
+        }
+        // Space -> the on-screen jump button, as a third finger (pointer 2): it can be held together
+        // with WASD (pointer 1) and a mouse drag on the camera (pointer 0). OAC_JUMP_AT="x,y" moves
+        // the button, OAC_JUMP="frame@len;..." holds it for scripted tests.
+        {
+            static bool held = false;
+            static int jx = 0, jy = 0;
+            if (!jx) { jx = 1225; jy = 668; if (const char* ja = getenv("OAC_JUMP_AT")) sscanf(ja, "%d,%d", &jx, &jy); }
+            bool down = false;
+            if (!platform_kb_active()) {
+                bool mod = SDL_GetModState() & (KMOD_CTRL | KMOD_ALT | KMOD_GUI);
+                down = !mod && SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_SPACE];
+                if (const char* js = getenv("OAC_JUMP")) {
+                    for (const char* p = js; *p;) {
+                        unsigned long long f, len = 5; int n = 0;
+                        if (sscanf(p, "%llu@%llu%n", &f, &len, &n) != 2 || !n) break;
+                        p += n; while (*p == ';' || *p == ' ') p++;
+                        if (frame >= f && frame < f + len) down = true;
+                    }
+                }
+            }
+            if (down != held) {
+                held = down;
+                if (down) logf("jump key down (%d,%d)", jx, jy);
+                jni_call_native(N("MainActivity", down ? "nativeTouchPressed" : "nativeTouchReleased"), activity, {(u64)jx, (u64)jy, 2});
             }
         }
         {
