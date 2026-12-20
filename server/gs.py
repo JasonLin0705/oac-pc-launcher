@@ -185,6 +185,8 @@ LIST_LAYOUT = (4, 3, 5, 33, 6, 34, 35, 36, 37, 79, "obj", "pos", 57, 58, 38, Non
 
 def char_record(c):
     f = char_fields(c)
+    for k, v in equipment.look_fields(c).items():    # worn items, for the preview model
+        f[k] = v
     out = struct.pack("<Q", guid(c)) + pstr(c["name"])
     for k in LIST_LAYOUT:
         if k == "pos":
