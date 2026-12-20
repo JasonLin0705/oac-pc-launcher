@@ -32,6 +32,7 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `combat.py` | combattimento: attacco automatico, abilità, mostri che contrattaccano, morte, rinascita, rigenerazione |
 | `auras.py` | effetti nel tempo delle abilità con le icone: danno e cura nel tempo, stordimento, scudo |
 | `items.py`, `loot.py` | borsa (oggetti, pile, riordino), bottino dei mostri e denaro |
+| `creaturedb.py`, `creature_loot.txt` | i 1634 mostri del database oac-global.com: monete (min-max), danno di un colpo, oggetti che lasciano (la probabilità è nostra, per qualità: grigio 12%, bianco 8%, verde 3%, blu 1%, viola 0,3%, costumi 0,2%) e oggetti dati all'uccisione (nello zaino); i mostri che non ci sono usano le regole di prima |
 | `equipment.py` | equipaggiamento: Equip dal suggerimento, trascinamento, aspetto dell'eroe |
 | `usable.py` | oggetti usabili: pozioni di vita e mana, cibo e bevande (cura nel tempo, si interrompe muovendosi o combattendo), pergamene e benedizioni (buff agli attributi, salvati tra un login e l'altro), sacchetti regalo ed Energy Packet, libri di sintesi (materiali → oggetto), pergamene di teletrasporto (barra di lancio, muoversi la annulla), valute; gli oggetti di classe 12 (es. Teleport: Greenmont (Permanent)) non si consumano |
 | `merchants.py` | mercanti: lista merci, compra, vendi |
@@ -46,7 +47,8 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `bosses.py` | boss: fasi a soglie di vita (rinforzi, rabbia), abilità con barra di lancio da schivare, veleni, stordimento dell'eroe (niente attacchi né abilità per qualche secondo), grida in chat |
 | `crafting.py` | mestieri (Garment, Leather, Foundry): manuali che insegnano mestiere e ricette, "Produce" con materiali e barra di lancio, punti e grado nella pagina del mestiere |
 | `currency.py` | Hero Emblems (campo 80): 2 per quest, 5% per mostro; pagano gli ultimi gradini dello zaino |
-| `stats.py` | scheda Attributi del personaggio (attributi per classe/livello + equipaggiamento, danni, armatura) |
+| `stats.py` | attributi del personaggio (wiki Order & Chaos): valori di partenza per classe e razza e crescita per livello, vita = base + 10 x Stamina, mana = base + 15 x Wisdom, potenza d'attacco (2 per Strength; ranger 1 per Strength + 1 per Agility), critico e schivata dall'Agility (+1% critico per Orchi e Non morti, +1% schivata per i Mendel), critico al 200%; scheda Attributi |
+| esperienza e morte (`combat.py`) | tabella dell'esperienza della wiki (livello massimo 75; 70..74 stimati), i mostri 6 o più livelli sotto (grigi) non danno esperienza, a ogni livello la vita si riempie; morendo dal livello 11 si perdono 5/15/30/50/80 argento come sulla wiki |
 | `storage.py` | acquisto di caselle dello zaino (casella "+6 slots" nello zaino) |
 | `talents.py` | talenti 4.2.5: Maestria (es. Bloodseeker / Guard) e un talento per fila dal livello 15; effetti: le abilità attive dei talenti si imparano e si lanciano, le passive cambiano vita, attacco, armatura, critico, cure ricevute; i buff a tempo (es. Battle Cry +5% attacco) contano finché dura l'aura; i talenti che modificano altre abilità cambiano durata, costo, danno e assorbimento (es. Invincible: Blood Rain dura il doppio); i talenti con probabilità (`procs.py`) scattano su attacco normale, colpo subito o abilità lanciata (es. Tempest's Fury, Bolstering Charge), con le condizioni sulla vita e la ricarica interna (es. Indomitability sotto il 31% di vita, una volta ogni 2 minuti) e quelle su un effetto già attivo (es. Entrancing Void con Bottomless Void) o sull'eroe stordito (Rock Mass); le abilità che chiedono un oggetto indossato (es. Bottomless Void: uno scudo) e le passive che lo chiedono contano solo con quell'oggetto |
 | `quests.py`, `skills.py` | missioni; abilità e barra degli incantesimi (salvata) |
@@ -96,6 +98,7 @@ OAC_TAPS="2300:250,597;2360:940,595;2700:1050,93" SHOT=300 tools/prova.sh 125 /t
 ```
 Login automatico: aggiungere ai tocchi `2900:625,218;3050:625,303;3200:660,432` e
 `OAC_KEYS="2950:nome;3100:password"` (testo scritto nel campo aperto, poi Invio).
+`OAC_TEST_FIGHT=1`: 12 s dopo l'ingresso nel mondo l'eroe va dal mostro più vicino e lo combatte (danno, bottino, esperienza nel log).
 `OAC_TAPS` = tocchi `fotogramma:x,y` (qui: spunta e Accetta dei termini, chiusura delle notizie).
 Creazione (account nuovo, lista vuota): `4300:155,163` slot, `4600:646,224` server Local,
 `5000:1063,675;5300:1063,675;5600:1063,675` Next ×3, `5850:640,117` campo del nome con

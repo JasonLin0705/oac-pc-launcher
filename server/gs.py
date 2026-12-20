@@ -204,7 +204,7 @@ def hero_fields(c):
     """Campi dell'eroe in gioco: quelli della lista piu' vita, mana e velocita' (indici come nella 1.3,
     da verificare in 4.2.5: 7/8 vita, 10/11 mana, 19..22 velocita' come float)."""
     f = char_fields(c)
-    f[7] = f[8] = talents.apply(c.get("max_hp", 250), talents.mods(c), "max_hp")
+    f[7] = f[8] = stats.max_hp(c)
     f[10], f[11] = min(c.get("mp", power.start_value(c)), power.max_of(c)), power.max_of(c)
     f[19], f[20], f[21], f[22] = fbits(6.0), fbits(0.0), fbits(6.0), fbits(0.0)
     f[combat.XP], f[combat.XP_NEXT] = c.get("xp", 0), combat.xp_next(f[3])
@@ -361,12 +361,31 @@ def on_load_map_finish(s, p):
     cf = crafting.fields(c)       # the profession page reads them only from updates
     if cf:
         asyncio.get_running_loop().call_later(7, lambda: s.send(0x9e, combat.value_update(s.hero_guid, cf)))
+    if os.environ.get("OAC_TEST_FIGHT") == "1":       # tests: go to the nearest monster and fight it
+        asyncio.get_running_loop().call_later(12, lambda: test_fight(s))
     probe = os.environ.get("OAC_TEST_FIELDS")          # tests: "lo-hi" hero fields = 1000 + index
     if probe:
         lo, hi = map(int, probe.split("-")[:2])
         mul = int(os.environ.get("OAC_TEST_FIELDS_MUL", "0"))   # i * mul instead of 1000 + i
         f = {i: (i * mul if mul else 1000 + i) for i in range(lo, hi + 1) if i != 59}
         asyncio.get_running_loop().call_later(8, lambda: s.send(0x9e, combat.value_update(s.hero_guid, f)))
+
+
+def test_fight(s):
+    c = s.hero
+    x, _, z = c["pos"]
+    foes = [cr for cr in getattr(s, "creatures", {}).values() if not cr.friendly and not cr.dead]
+    if not foes:
+        log("GS test fight: no monster in view")
+        return
+    cr = min(foes, key=lambda cr: (cr.pos[0] - x) ** 2 + (cr.pos[2] - z) ** 2)
+    log(f"GS test fight: {cr.guid:#x} entry {cr.entry} level {cr.level} damage {cr.dmg}")
+    cb = fight(s)
+
+    def go():
+        cb.provoke(cr)
+        cb.start_auto(cr.guid)
+    teleport.go(s, c.get("map", 1), (cr.pos[0] + 1.0, cr.pos[1], cr.pos[2]), go)
 
 
 VIEW_RADIUS = 40.0

@@ -8,10 +8,12 @@ Packets (libGame 4.2.5; 1.3 numbers in brackets):
   C->S 0x301 LOOT_ITEM      u64 corpse, u32 position (0xffffffff = money / take all) (0x303)
   S->C 0x30b LOOT_REMOVED   u64 corpse, u32 position (0x558cc4 -> loot window 0x42874c) (0x304)
 """
+import os
 import random
 import struct
 
 import combat
+import creaturedb
 import items
 import tables
 from common import log
@@ -53,8 +55,41 @@ def equip_level(r):
     return max(r[15], r[16])
 
 
-def roll(level, test=False):
+# What each monster leaves: creaturedb.py (oac-global.com database). It lists the items but not their
+# chances: ours go by quality.
+DB = creaturedb.DB
+# chance of each listed item by quality (items col 5: 0 poor, 1 common, 2 good, 3 rare, 4 epic, 5+)
+QUALITY_CHANCE = {0: 0.12, 1: 0.08, 2: 0.03, 3: 0.01, 4: 0.003}
+VANITY_CHANCE = 0.002          # costume pieces (no level, class 4) every monster of an area lists
+MAX_DROPS = 3
+
+
+def db_roll(d, level):
+    money = random.randint(*d["coins"]) if d["coins"] else 0
+    out = []
+    for e in d["drops"]:
+        r = ITEMS.get(e)
+        if r is None:
+            continue
+        if r[1] == 4 and r[16] == 0 and r[15] == 0:
+            ch = VANITY_CHANCE
+        else:
+            ch = QUALITY_CHANCE.get(r[5], 0.001)
+        if random.random() < ch:
+            out.append((e, 1))
+    random.shuffle(out)
+    out = out[:MAX_DROPS]
+    if random.random() < 0.25:                        # healing potions, as before
+        entry = max((e for lv, e in POTIONS if lv <= level), default=POTIONS[0][1])
+        out.append((entry, 1))
+    return money, out
+
+
+def roll(level, test=False, entry=None):
     """Loot of a creature of the given level: (copper, [(entry, count)])."""
+    d = DB.get(entry)
+    if d is not None and not test and (d["coins"] or d["drops"]):
+        return db_roll(d, level)
     if test:
         pool = [r for r in EQUIP if abs(equip_level(r) - level) <= 2] or EQUIP
         return 20 * level, [(POTIONS[0][1], 2), (material_for(level), 1), (random.choice(pool)[0], 1)]
@@ -90,7 +125,13 @@ class Loot:
         self.next_id = 1
 
     def on_kill(self, cr, test=False):
-        m, its = roll(cr.level, test)
+        m, its = roll(cr.level, test, getattr(cr, "entry", None))
+        d = DB.get(getattr(cr, "entry", None))
+        for e in (d["given"] if d else []):
+            if e not in ITEMS:
+                continue          # "Given on kill": straight into the bag
+            if items.give(self.s, e, 1):
+                log(f"GS given on kill: {items.name(e)}")
         if not m and not its:
             return False
         self.corpses[cr.guid] = {"money": m, "items": [{"entry": e, "count": n} for e, n in its]}

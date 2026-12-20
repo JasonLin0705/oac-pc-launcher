@@ -5,7 +5,7 @@ spell uses, col 41 = how much. The client shows it in the portrait ring: hero fi
 max, S->C 0x9e) and the status packet 0x93 (level, hp, power, max hp, max power).
 
 Our rules (the client has no tables for them):
-  mana    max 150 + 35 x level; regenerates 4% a second in a fight, 10% out of it
+  mana    max as stats.max_mana (100 + 60 a level + 15 per wisdom); regenerates 4% a second in a fight, 10% out of it
   rage    max 100, starts at 0; +8 for each hit dealt, +4 for each hit taken; -3 a second out of a fight
   energy  max 100, +10 a second
 """
@@ -29,7 +29,10 @@ def kind_of(c):
 
 
 def max_of(c):
-    return 150 + 35 * c.get("level", 1) if kind_of(c) == MANA else 100
+    if kind_of(c) != MANA:
+        return 100
+    import stats
+    return stats.max_mana(c)
 
 
 def start_value(c):

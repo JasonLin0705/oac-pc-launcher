@@ -4,6 +4,7 @@ e ne legge i dati con 0x2c3afc (stesso formato della 1.3, ma 31 + 20 campi invec
 import math
 import struct
 
+import creaturedb
 import tables
 
 CREATURE_TYPE = 0x40a
@@ -42,6 +43,14 @@ class Creature:
         self.scale = p[10] if p and p[10] > 0 else 1.0   # creature_proto col 10
         self.attack_ms = p[12] if p and p[12] else 2000   # col 12: tempo tra due attacchi
         self.dmg = (p[14], p[15]) if p and p[15] else (2, 4)   # col 14/15: danno min/max
+        # the oac-global database gives the damage of a hit for each monster (about col 14/15 x the
+        # attack time in s: the table holds damage per second); without it, the same rule
+        _db = creaturedb.DB.get(self.entry)
+        if _db and _db["damage"]:
+            self.dmg = _db["damage"]
+        elif p and p[15]:
+            k = self.attack_ms / 1000
+            self.dmg = (max(1, int(p[14] * k)), max(1, int(p[15] * k)))
         # col 51: tipo di mostro (0 combattente, 1 incantatore, 2 agile: ladri, assassini, arcieri),
         # usato da combat.py per le sue abilità (nel client non c'è un elenco di abilità dei mostri)
         self.mob_class = p[51] if p else 0

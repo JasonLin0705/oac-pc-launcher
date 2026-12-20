@@ -29,12 +29,13 @@ import auras
 import equipment
 import power
 import procs
+import stats
 import talents
 from common import log
 
 SWING_S = 2.0       # cadenza dell'attacco automatico
 MELEE_RANGE = 4.0
-HIT_NORMAL, HIT_CRIT = 7, 5
+HIT_NORMAL, HIT_CRIT, HIT_DODGE = 7, 5, 1   # 1.3: 0 missed, 1 dodged, 2 parried
 CORPSE_S, RESPAWN_S = 15, 20
 LOOT_TEST = os.environ.get("OAC_LOOT_TEST") == "1"
 TEST_DMG = float(os.environ.get("OAC_TEST_DMG", "1"))   # tests: damage multiplier of the hero
@@ -47,8 +48,10 @@ if os.environ.get("OAC_TEST_PROC"):                         # tests: chance in %
     procs.TEST_CHANCE = float(os.environ["OAC_TEST_PROC"])
 
 
-def melee_hit(attacker, victim, dmg, crit=False):
-    return struct.pack("<QQQQIIII", attacker, attacker, victim, victim, HIT_CRIT if crit else HIT_NORMAL, dmg, 0, 1)
+def melee_hit(attacker, victim, dmg, crit=False, kind=None):
+    if kind is None:
+        kind = HIT_CRIT if crit else HIT_NORMAL
+    return struct.pack("<QQQQIIII", attacker, attacker, victim, victim, kind, dmg, 0, 1)
 
 
 HP, MAXHP = 7, 8
@@ -74,24 +77,62 @@ def target_struct(guid, pos):
 
 # campi dell'eroe: 3 livello; esperienza e soglia come nella 1.3 (52/53) spostati di uno dal 32 in poi
 LEVEL, XP, XP_NEXT = 3, 57, 58   # seen on the Attributes page (1.3: 52, 53)
-MAX_LEVEL = 60
+MAX_LEVEL = 75
+# experience to the next level: Order & Chaos wiki, "Experience" (levels 1..69); the wiki stops at 70,
+# 70..74 continue its growth (our guess: +7% a level)
+XP_TABLE = [250, 600, 1050, 1600, 2250, 3000, 3850, 4800, 5850, 7000, 8150, 9400, 10750, 12100, 13500,
+            14900, 16350, 17800, 19300, 20800, 22250, 23700, 25150, 26600, 27950, 29300, 30650, 31850,
+            33050, 34200, 41300, 48700, 56350, 64250, 72450, 80850, 89550, 98500, 107700, 117200, 126900,
+            136900, 147150, 157650, 168450, 179450, 190750, 202300, 214100, 226200, 238500, 251100,
+            263950, 277050, 290450, 304050, 317950, 332100, 346500, 808000, 883500, 962450, 1044950,
+            1131050, 1220850, 1314400, 1411750, 1513000, 1618200]
+while len(XP_TABLE) < MAX_LEVEL - 1:
+    XP_TABLE.append(int(XP_TABLE[-1] * 1.07 / 50) * 50)
+GRAY_LEVELS = 6        # wiki, Monsters: 6 or more levels below the hero = gray, no experience
 
 
 def xp_next(level):
-    """Esperienza per passare al livello successivo (formula nostra, come nel server 1.3)."""
-    return int(100 + 80 * (level - 1) ** 1.6)
+    """Experience to go from `level` to the next one (0 at the top level)."""
+    return XP_TABLE[level - 1] if 1 <= level < MAX_LEVEL else 0
 
 
 def kill_xp(hero_level, mob_level):
-    base = 20 + 10 * mob_level
+    """Experience of a kill (our formula: the wiki only says gray monsters give nothing). About 10 + 1.5
+    x level kills of a monster of the same level make a level, a bit more above, less below."""
     diff = mob_level - hero_level
-    mult = max(0.0, min(1.5, 1 + 0.1 * diff)) if diff > -5 else 0.0
-    return max(1 if diff > -8 else 0, int(base * mult))
+    if diff <= -GRAY_LEVELS:
+        return 0
+    lvl = max(1, min(mob_level, MAX_LEVEL - 1))
+    base = XP_TABLE[lvl - 1] / (10 + 1.5 * lvl)
+    mult = max(0.2, min(1.5, 1 + 0.1 * diff))
+    return max(1, int(base * mult))
+
+
+# money lost dying (wiki, Death): nothing up to level 10, then 5 / 15 / 30 / 50 / 80 silver
+DEATH_COST = ((10, 0), (20, 500), (30, 1500), (40, 3000), (50, 5000), (999, 8000))
+
+
+def death_cost(level):
+    return next(cost for top, cost in DEATH_COST if level <= top)
 
 
 REGEN_S, REGEN_PCT, PEACE_S = 3.0, 0.05, 6.0   # out of combat for PEACE_S: +5% life every 3 s
 AGGRO_RANGE = MELEE_RANGE + 1.5                   # monsters do not walk yet: they hit when close
 UNIT_REVIVE = 0x92   # S->C u64 unit -> unit vfunc +0x298 (next to status +0x2c0): guess for 1.3 0x105
+
+
+def damage_range(c, m=None):
+    """Melee hit of the hero: our level base + weapon + attack power x swing / 14 (as in WoW: the wiki
+    gives what each attribute adds to the attack power, not how it turns into damage)."""
+    lvl = c.get("level", 1)
+    lo, hi = 4 + 2 * lvl, 7 + 3 * lvl
+    w = equipment.weapon(c)
+    if w:
+        lo, hi = lo + w[0], hi + w[1]
+    a = stats.buffed(c, m)
+    ap = a[stats.STR] + a[stats.AGI] if c.get("kind", 1) == 3 else 2 * a[stats.STR]
+    bonus = int(ap * SWING_S / 14)
+    return lo + bonus, hi + bonus
 
 
 def stun_secs(spell, most=3.0):
@@ -129,7 +170,7 @@ class Combat:
 
     @property
     def max_hp(self):
-        return talents.apply(self.hero.get("max_hp", 250), self.mods(), "max_hp")
+        return stats.max_hp(self.hero, self.mods())
 
     def on_stats_changed(self):
         """Talents or buffs changed: the life bar (max life) again."""
@@ -221,9 +262,13 @@ class Combat:
         lo, hi = cr.dmg
         dmg = random.randint(min(lo, hi), max(lo, hi))
         dmg = max(1, int(dmg * MOB_TEST_DMG) - self.armor() // 10)
+        if random.random() < self.dodge_chance():
+            self.s.send(0x13e, melee_hit(cr.guid, self.hero_guid(), 0, kind=HIT_DODGE), quiet=True)
+            log(f"GS the hero dodges {cr.guid:#x}")
+            return
         crit = random.random() < 0.05
         if crit:
-            dmg = int(dmg * 1.5)
+            dmg = int(dmg * stats.CRIT_MULT)
         dmg = min(self.auras.absorb(dmg), self.hp)
         self.last_hit = time.monotonic()
         self.s.send(0x13e, melee_hit(cr.guid, self.hero_guid(), dmg, crit), quiet=True)
@@ -261,6 +306,11 @@ class Combat:
 
     def hero_died(self, killer):
         log(f"GS l'eroe e' morto (ucciso da {killer.guid:#x})")
+        lost = min(death_cost(self.hero.get("level", 1)), self.hero.get("money", 0))
+        if lost:
+            import loot
+            loot.give_money(self.s, -lost)
+            log(f"GS death: {lost} copper lost")
         self.stop_auto()
         if getattr(self.s, "mounts", None):
             self.s.mounts.dismount("dead")
@@ -294,16 +344,15 @@ class Combat:
         return talents.apply(equipment.armor(self.hero), self.mods(), "armor")
 
     def damage(self):
-        lvl = self.hero.get("level", 1)
-        lo, hi = 4 + 2 * lvl, 7 + 3 * lvl
-        w = equipment.weapon(self.hero)
-        if w:
-            lo, hi = lo + w[0], hi + w[1]
         m = self.mods()
+        lo, hi = damage_range(self.hero, m)
         return talents.apply(talents.apply(random.randint(lo, hi), m, "attack"), m, "damage")
 
     def crit_chance(self):
-        return 0.05 + self.mods().get("crit", (0, 0))[1] / 100
+        return stats.crit_pct(self.hero, self.mods()) / 100
+
+    def dodge_chance(self):
+        return stats.dodge_pct(self.hero, self.mods()) / 100
 
     # ------------------------------------------------------------------ attacco automatico
     def start_auto(self, guid):
@@ -329,7 +378,7 @@ class Combat:
                     break
                 if self.in_range(cr) and not self.stunned:
                     crit = random.random() < self.crit_chance()
-                    self.hit(cr, int(self.damage() * (1.5 if crit else 1)), crit)
+                    self.hit(cr, int(self.damage() * (stats.CRIT_MULT if crit else 1)), crit)
                     procs.fire(self, procs.MELEE_DONE, cr)
                 await asyncio.sleep(SWING_S)
         except asyncio.CancelledError:
@@ -396,6 +445,8 @@ class Combat:
         characters.update(c["id"], level=lvl, xp=xp)
         self.s.send(0x9e, value_update(self.hero_guid(), {LEVEL: lvl, XP: xp, XP_NEXT: xp_next(lvl)}))
         if up:
+            self.hero["hp"] = self.max_hp            # a new level fills the life bar
+            self.on_stats_changed()
             self.power.on_level()
         log(f"GS esperienza +{amount}: livello {lvl}, {xp}/{xp_next(lvl)}" + (" - LIVELLO SUPERIORE" if up else ""))
 

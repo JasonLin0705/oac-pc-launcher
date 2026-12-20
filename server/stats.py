@@ -24,21 +24,89 @@ PROBE = os.environ.get("OAC_TEST_STATS") == "probe"   # tests: value 100 + posit
 STR, AGI, STA, WIS = 11, 12, 13, 14
 
 
+# Level-1 attributes of a Human (Order & Chaos wiki: Warrior/Ranger "Starting Base Stats", Human page
+# for Monk/Mage) and what each level adds (our guess, the wiki has no table: about +2 a level for the
+# main attributes, as the level-70 Mendel monk on the Attributes page). 5 = Flame Knight, as a warrior.
+START = {1: (20, 15, 20, 9), 2: (10, 10, 15, 25), 3: (10, 25, 15, 10), 4: (14, 11, 20, 20), 5: (20, 15, 20, 9)}
+GROWTH = {1: (2, 1, 2, .5), 2: (.5, .5, 1.5, 2), 3: (1, 2, 1.5, .5), 4: (1, 1, 1.5, 2), 5: (2, 1, 2, .5)}
+# race (character_race: 0 Human, 1 Elf, 2 Orc, 3 Undead, 7 Mendel) -> str, agi, sta from the Warrior and
+# Ranger tables of the wiki; race masteries: Orc/Undead +1% critical, Mendel +1% dodge
+RACE = {0: (0, 0, 0), 1: (-2, 3, -2), 2: (3, -3, 3), 3: (-1, -1, -1), 7: (-1, 0, 1)}
+RACE_CRIT = {2: 1.0, 3: 1.0}
+RACE_DODGE = {7: 1.0}
+# life = base + 10 x stamina, mana = base + 15 x wisdom (wiki, Attributes); bases: level 1 from the
+# wiki's starting life (warrior 311 with 20 stamina, ranger 236 with 15) to the level-70 monk (6236 life,
+# 4242 mana before stamina and wisdom)
+HP_START = {1: 111, 2: 86, 3: 86, 4: 100, 5: 111}
+HP_PER_LEVEL, MP_START, MP_PER_LEVEL = 89, 100, 60
+HP_PER_STA, MP_PER_WIS = 10, 15
+CRIT_PER_AGI, DODGE_PER_AGI = 0.03, 0.04          # % per point of agility (wiki, Attributes)
+BASE_CRIT = 5.0
+CRIT_MULT = 2.0                                    # "Critical damage does 200% normal damage"
+
+
 def base(c):
-    """The hero's own attributes, by class (1 warrior, 2 mage, 3 ranger, 4 monk) and level."""
+    """The hero's own attributes, by class (1 warrior, 2 mage, 3 ranger, 4 monk, 5 flame knight),
+    race and level."""
     g = c.get("level", 1) - 1
     kind = c.get("kind", 1)
-    total = 10 + 2 * g
-    second = 4 + g // 2
-    if kind == 1:
-        st, ag = total - second, second
-    elif kind in (3, 4):
-        st, ag = second, total - second
+    st, ag, sta, wis = START.get(kind, START[1])
+    gs, ga, gt, gw = GROWTH.get(kind, GROWTH[1])
+    rs, ra, rt = RACE.get(c.get("race", 0), (0, 0, 0))
+    return {STR: st + rs + int(gs * g), AGI: ag + ra + int(ga * g), STA: sta + rt + int(gt * g),
+            WIS: wis + int(gw * g)}
+
+
+def buffed(c, m=None):
+    """Attributes with equipment, talents and buffs (m: talents.mods, computed if None)."""
+    import talents
+    if m is None:
+        m = talents.mods(c, combat_buffs(c))
+    a = attributes(c)
+    for k, stat in ((STR, "str"), (AGI, "agi"), (STA, "sta"), (WIS, "wis")):    # scrolls, blessings
+        a[k] = talents.apply(a[k], m, stat)
+    return a
+
+
+def max_hp(c, m=None):
+    import talents
+    if m is None:
+        m = talents.mods(c, combat_buffs(c))
+    a = buffed(c, m)
+    kind, g = c.get("kind", 1), c.get("level", 1) - 1
+    return talents.apply(HP_START.get(kind, 100) + HP_PER_LEVEL * g + HP_PER_STA * a[STA], m, "max_hp")
+
+
+def max_mana(c, m=None):
+    a = buffed(c, m)
+    return MP_START + MP_PER_LEVEL * (c.get("level", 1) - 1) + MP_PER_WIS * a[WIS]
+
+
+def attack_power(c, m=None):
+    """Melee attack power: 2 per strength (ranger: 1 per strength + 1 per agility); ranged: 1 per agility
+    (ranger 2). Wiki, Attributes / Strength / Ranger."""
+    import talents
+    if m is None:
+        m = talents.mods(c, combat_buffs(c))
+    a = buffed(c, m)
+    if c.get("kind", 1) == 3:
+        melee, ranged = a[STR] + a[AGI], 2 * a[AGI]
     else:
-        st = total // 2
-        ag = total - st
-    wis = {2: 8 + 3 * g, 4: 6 + 2 * g}.get(kind, 3 + g)
-    return {STR: st, AGI: ag, STA: 5 + 2 * g, WIS: wis}
+        melee, ranged = 2 * a[STR], a[AGI]
+    return talents.apply(melee, m, "attack"), talents.apply(ranged, m, "attack")
+
+
+def crit_pct(c, m=None):
+    import talents
+    if m is None:
+        m = talents.mods(c, combat_buffs(c))
+    a = buffed(c, m)
+    return BASE_CRIT + CRIT_PER_AGI * a[AGI] + RACE_CRIT.get(c.get("race", 0), 0) + m.get("crit", (0, 0))[1]
+
+
+def dodge_pct(c, m=None):
+    a = buffed(c, m)
+    return DODGE_PER_AGI * a[AGI] + RACE_DODGE.get(c.get("race", 0), 0)
 
 
 def attributes(c):
@@ -66,22 +134,21 @@ def values(c):
     if PROBE:
         return [100 + i for i in range(N)]
     v = [0] * N
-    a = attributes(c)
     lvl = c.get("level", 1)
     import talents
     m = talents.mods(c, combat_buffs(c))
-    for k, stat in ((STR, "str"), (AGI, "agi"), (STA, "sta"), (WIS, "wis")):    # scrolls, blessings
-        a[k] = talents.apply(a[k], m, stat)
-    v[1] = max(1, talents.apply(c.get("max_hp", 250), m, "max_hp") * 5 // 100)
+    a = buffed(c, m)
+    v[1] = 2 * a[STA] + lvl * 2 // 3          # life restored every 8 s: 2 per stamina (wiki) + a base
+    import power
+    if power.kind_of(c) == power.MANA:
+        v[0] = 2 * a[WIS] + lvl * 2           # mana restored every 8 s: 2 per wisdom
     v[2], v[3], v[4], v[5] = a[STR], a[AGI], a[STA], a[WIS]
     v[6] = talents.apply(equipment.armor(c), m, "armor")
-    lo, hi = 4 + 2 * lvl, 7 + 3 * lvl            # combat.Combat.damage
-    w = equipment.weapon(c)
-    if w:
-        lo, hi = lo + w[0], hi + w[1]
+    v[19], v[35] = attack_power(c, m)
+    lo, hi = combat.damage_range(c, m)
     v[7], v[8], v[9] = lo, hi, int(combat.SWING_S * 1000)
-    v[19] = v[35] = talents.apply(a[STR] * 2 if c.get("kind", 1) in (1, 4) else a[AGI] * 2, m, "attack")
-    v[23] = m.get("crit", (0, 0))[1]
+    v[23] = int(crit_pct(c, m))
+    v[51] = int(dodge_pct(c, m))
     v[43] = a[WIS]
     return v
 
