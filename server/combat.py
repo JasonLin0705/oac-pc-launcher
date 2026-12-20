@@ -40,6 +40,8 @@ LOOT_TEST = os.environ.get("OAC_LOOT_TEST") == "1"
 TEST_DMG = float(os.environ.get("OAC_TEST_DMG", "1"))   # tests: damage multiplier of the hero
 MOB_TEST_DMG = float(os.environ.get("OAC_TEST_MOB_DMG", "1"))   # tests: damage multiplier of monsters
 TEST_AURA = int(os.environ.get("OAC_TEST_AURA", "0"))   # tests: every cast also applies this spell's auras
+TEST_STUN = int(os.environ.get("OAC_TEST_STUN", "0"))   # tests: every monster hit stuns the hero with this spell
+TARGET_ALLY = 4                                             # spell_new col 30: an ally (the hero, solo)
 FREE_CAST = os.environ.get("OAC_TEST_FREE_CAST") == "1"   # tests: spells cost no rage/mana/energy
 if os.environ.get("OAC_TEST_PROC"):                         # tests: chance in % of every talent proc
     procs.TEST_CHANCE = float(os.environ["OAC_TEST_PROC"])
@@ -92,6 +94,12 @@ AGGRO_RANGE = MELEE_RANGE + 1.5                   # monsters do not walk yet: th
 UNIT_REVIVE = 0x92   # S->C u64 unit -> unit vfunc +0x298 (next to status +0x2c0): guess for 1.3 0x105
 
 
+def stun_secs(spell, most=3.0):
+    """How long a monster's stun lasts: its spell's duration (spell_new col 31), at most `most` s."""
+    r = talents.SPELLS.get(spell)
+    return min(most, max(0.5, (r[31] if r else 1000) / 1000))
+
+
 class Combat:
     """Also the monsters' side: a monster that is hit fights back (aggro), the hero can die."""
 
@@ -102,6 +110,7 @@ class Combat:
         self.aggro = {}          # creature guid -> its attack task
         self.bosses = {}         # creature guid -> bosses.Fight
         self.last_hit = 0.0      # when a monster last hit the hero
+        self.stunned_until = 0.0  # the hero cannot attack or cast (bosses.py "stun")
         self.regen_task = asyncio.ensure_future(self.regen_loop())
         self.auras = auras.Auras(s)
         self.power = power.Power(s, lambda: bool(self.aggro) or (self.task is not None and not self.task.done()))
@@ -224,7 +233,31 @@ class Combat:
         if self.dead:
             self.hero_died(cr)
         else:
+            if TEST_STUN:
+                self.stun(TEST_STUN, cr, stun_secs(TEST_STUN))
             procs.fire(self, procs.MELEE_TAKEN | procs.DAMAGE_TAKEN, cr)
+
+    @property
+    def stunned(self):
+        return self.stunned_until > time.monotonic()
+
+    def stun(self, spell, by, secs):
+        """A monster's spell stuns the hero: the icon of its aura (from the monster), no attacks
+        or spells from the hero until it ends; talents that need a stun (procs.py) can trigger."""
+        if self.dead:
+            return
+        end = time.monotonic() + secs
+        if end <= self.stunned_until:
+            return
+        self.stunned_until = end
+        g = self.hero_guid()
+        self.s.send(auras.AURA_ADD, struct.pack("<QQIIIIBII", g, by.guid, spell, 0, int(secs * 1000), 0, 0, 1, 0))
+        log(f"GS the hero is stunned for {secs:.1f} s ({spell})")
+
+        async def wake():
+            await asyncio.sleep(secs)
+            self.s.send(auras.AURA_REMOVE, struct.pack("<QQII", by.guid, g, spell, 0))
+        self.auras.spawn(wake())
 
     def hero_died(self, killer):
         log(f"GS l'eroe e' morto (ucciso da {killer.guid:#x})")
@@ -294,7 +327,7 @@ class Combat:
                 cr = self.creature(self.target)
                 if cr is None or cr.hp <= 0:
                     break
-                if self.in_range(cr):
+                if self.in_range(cr) and not self.stunned:
                     crit = random.random() < self.crit_chance()
                     self.hit(cr, int(self.damage() * (1.5 if crit else 1)), crit)
                     procs.fire(self, procs.MELEE_DONE, cr)
@@ -381,16 +414,24 @@ class Combat:
     def cast(self, spell, guid):
         if self.dead:
             return
+        if self.stunned:
+            log(f"GS {spell}: the hero is stunned")
+            return
         cr = self.creature(guid or self.target)
         if cr is None or cr.dead:
             cr = self.nearest_enemy()     # no target: the nearest monster (as the client's auto target)
+        row = talents.SPELLS.get(spell)
+        if row is not None and not equipment.meets(self.hero, row):
+            log(f"GS {spell}: needs an item that is not worn")
+            return
         if not FREE_CAST and not self.power.can_pay(spell, self.hero):
             kind, amount = power.cost(spell, self.hero)
             log(f"GS {spell}: not enough {power.NAMES.get(kind)} ({self.power.cur}/{amount})")
             return
         if not FREE_CAST:
             self.power.pay(spell, self.hero)
-        if auras.self_buff(spell):               # e.g. Battle Cry: on the hero, whatever the target
+        if auras.self_buff(spell) or (row is not None and row[30] == TARGET_ALLY):
+            # e.g. Battle Cry, Bottomless Void: on the hero, whatever the target
             self.s.send(0x24b, struct.pack("<QIIf", self.hero_guid(), spell, 0, 0.0)
                         + target_struct(self.hero_guid(), tuple(self.hero["pos"])) + b"\0")
             self.auras.apply(spell, None, self.hero.get("level", 1))

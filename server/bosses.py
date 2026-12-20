@@ -9,6 +9,7 @@ and their shouts (creature_shout). The rules are ours, built on that data:
     ground  cast bar, then a hit where the hero stood at the start: move to dodge it;
     bolt    cast bar, then a ranged hit (get out of range to avoid it);
     dot     poison/bleeding on the hero (icon on the hero, damage every 2 s);
+    stun    a hit that stuns the hero for the spell's duration (at most 3 s): no attacks or spells;
 - shouts from creature_shout: col 6-10 on aggro, 11-15 on death, 16-20 during the fight.
 Damage is a multiple of the boss's attack (already lowered for solo play in world.py).
 
@@ -42,13 +43,16 @@ def A(kind, spell, mult, cd, cast=0, radius=0.0):
 GENERIC = {
     0: [A("cleave", 6045, 2.0, 10),                       # Power Attack
         A("nova", 6649, 2.6, 18, 2500, 8),                # Fury Sweep
-        A("dot", 6596, 0.35, 22)],                        # Shinbone Fracture
+        A("dot", 6596, 0.35, 22),                         # Shinbone Fracture
+        A("stun", 280, 1.2, 26)],                         # knock down
     1: [A("bolt", 2412, 1.8, 7, 2500, 25),                # shadow punish
         A("ground", 2419, 2.6, 16, 2500, 6),              # multi-water ball
-        A("dot", 6069, 0.35, 20)],                        # Weak Poison
+        A("dot", 6069, 0.35, 20),                         # Weak Poison
+        A("stun", 1574, 0.8, 28)],                        # Freeze
     2: [A("cleave", 6577, 2.0, 9),                        # Shadow Attack
         A("nova", 6602, 2.4, 17, 2000, 6),                # Fury Storm
-        A("dot", 6043, 0.4, 20)],                         # Poison Blade
+        A("dot", 6043, 0.4, 20),                          # Poison Blade
+        A("stun", 292, 1.2, 24)],                         # Stun beat
 }
 ENRAGE = {0: 6572, 1: 7446, 2: 6572}                       # Bloody Fury / Fierce Rage
 
@@ -306,6 +310,13 @@ class Fight:
             self.hit_hero(ab, self.damage(ab), self.sname(ab))
         else:
             log(f"boss: {self.sname(ab)} dodged")
+
+    async def do_stun(self, ab):
+        from combat import stun_secs
+        self.anim(ab["spell"])
+        self.hit_hero(ab, self.damage(ab), self.sname(ab))
+        if not self.c.dead:
+            self.c.stun(ab["spell"], self.cr, stun_secs(ab["spell"]))
 
     async def do_dot(self, ab):
         self.anim(ab["spell"])

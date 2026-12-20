@@ -20,7 +20,8 @@ passive ones (col 43 = 1028) are permanent auras whose effects (spell_effect, co
 change the hero's numbers:
   'Modifier Attribute' (col 7 = 4, flat) / 'Modifier Attribute by PCT' (col 7 = 14), col 11 =
   attribute: 0 armor, 1 max life, 27 stamina, 29/30/18 attack power, 32/40/90 critical,
-  77/78 damage dealt, 84 healing received; col 9 = value.
+  77/78 damage dealt, 83 damage taken, 84 healing received; 25..28 strength, agility, stamina,
+  wisdom; col 9 = value.
 Spell modifiers ('Modifier Spell Flat' col 7 = 8, '... by PCT' col 7 = 9, both 'Aura'): they change
 the spells whose family mask (spell_new col 44..60) shares a bit with the talent spell's mask
 (e.g. Dominate col 55 = 32 and the 4.2.5 Charge col 55 = 0x8e0). col 11 = what: 1 duration (ms),
@@ -46,8 +47,8 @@ for _r in tables.load("spell_talent_skills")[1]:
     if _r[3] == 1 and _r[2] in SPELLS:
         SKILLS.setdefault(_r[1], []).append(_r[2])
 
-FLAT, PCT = 4, 14                       # spell_effect col 7: Modifier Attribute / ... by PCT
-ATTR = {0: "armor", 1: "max_hp", 27: "stamina", 18: "attack", 29: "attack", 30: "attack",
+FLAT, PCT = 4, 14                       # spell_effect col 7: Modifier Attribute / ... by PCT (or Percent)
+ATTR = {0: "armor", 1: "max_hp", 25: "str", 26: "agi", 27: "sta", 28: "wis", 83: "taken", 18: "attack", 29: "attack", 30: "attack",
         32: "crit", 40: "crit", 90: "crit", 77: "damage", 78: "damage", 84: "healing"}
 
 
@@ -73,6 +74,12 @@ def passive(spell):
     return bool(r) and isinstance(r[43], int) and r[43] & 4 != 0
 
 
+def passives(c):
+    """The passive talent spells that count now (some need a kind of item worn, e.g. a shield)."""
+    import equipment
+    return [sp for sp in spells(c) if passive(sp) and equipment.meets(c, SPELLS[sp])]
+
+
 def active_spells(c):
     return [sp for sp in spells(c) if not passive(sp)]
 
@@ -83,7 +90,7 @@ def stat_effects(spell):
     out = []
     for e in (r[33:38] if r else []):
         e = EFFECTS.get(e)
-        if e is None or e[7] not in (FLAT, PCT) or e[11] not in ATTR or e[4] not in (1, 11):
+        if e is None or e[7] not in (FLAT, PCT) or e[11] not in ATTR or e[4] not in (1, 6, 11):
             continue
         if isinstance(e[9], (int, float)) and e[9]:
             out.append((ATTR[e[11]], e[7], e[9]))
@@ -93,7 +100,7 @@ def stat_effects(spell):
 def mods(c, buffs=()):
     """{stat: [flat, pct]} from the passive talents and the active buffs (spell ids)."""
     out = {}
-    for sp in [x for x in spells(c) if passive(x)] + list(buffs):
+    for sp in passives(c) + list(buffs):
         one = {}                         # melee + ranged attack power of one spell count once
         for stat, kind, v in stat_effects(sp):
             k = (stat, 0 if kind == FLAT else 1)
@@ -145,7 +152,7 @@ def modify(c, spell, what, value, buffs=None):
         import stats
         buffs = stats.combat_buffs(c)
     flat = pct = 0
-    for sp in [x for x in spells(c) if passive(x)] + list(buffs):
+    for sp in passives(c) + list(buffs):
         for mask, kind, how, v in spell_mods(sp):
             if kind == what and any(a & b for a, b in zip(mask, target[MASK])):
                 if how == SPELL_FLAT:

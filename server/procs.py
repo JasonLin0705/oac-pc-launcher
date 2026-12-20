@@ -8,8 +8,8 @@ A passive talent spell (talents.spells) with an 'Aura' effect 'Trigger Spell' (s
          1 << 15, 1 << 17, 1 << 19   a spell of the hero hits
   col 12..19 extra conditions: col 12 or 14 = a spell whose aura must be on the hero (Entrancing
   Void: while Bottomless Void is active); col 17 = 14: the hero's life under the % the talent's text
-  gives ("your HP is under 35%": not found elsewhere in the data); col 16 = an aura state on the hero
-  (27 stun...), never true here as the hero cannot be stunned yet.
+  gives ("your HP is under 35%": not found elsewhere in the data); col 16 = an aura state on the hero:
+  2 / 27 = stunned (Rock Mass: damage taken while stunned; combat.Combat.stun), others not done.
 Conditions of the triggered spell (spell_new): col 71/72 = 1 target life below col 72 %, 3 the hero's
 life below col 72 % (e.g. Indomitability: under 31%), other kinds (2, 4 aura states) are not done:
 the spell does not trigger; col 17 = its cooldown in ms (Indomitability: once every 2 minutes).
@@ -39,6 +39,7 @@ SPELL_HIT = (1 << 15) | (1 << 17) | (1 << 19)
 TEST_CHANCE = None      # tests: a fixed chance in % for every proc
 
 
+STUN_STATES = (2, 27)   # spell_effect col 16: aura states of a stun (27 = "Stun no reduce")
 LIFE_TEXT = re.compile(r"HP is (?:under|lower than|below) (\d+)%", re.I)
 
 
@@ -55,8 +56,10 @@ def life_from_text(spell):
 def condition(sp, e):
     """What an effect with col 12..19 needs: {"aura": spell, "life": %}; None if we cannot tell."""
     need = {}
-    if e[16] or any(e[i] for i in (13, 15, 18, 19)):
+    if e[16] not in (0,) + STUN_STATES or any(e[i] for i in (13, 15, 18, 19)):
         return None
+    if e[16]:
+        need["stun"] = True
     if e[12] or e[14]:
         need["aura"] = e[12] or e[14]
     if e[17] == 14:
@@ -72,9 +75,7 @@ def condition(sp, e):
 def procs(c):
     """[(when, chance, spell, mask, needs)] of the hero's talents."""
     out = []
-    for sp in talents.spells(c):
-        if not talents.passive(sp):
-            continue
+    for sp in talents.passives(c):
         r = talents.SPELLS[sp]
         for e in r[33:38]:
             e = talents.EFFECTS.get(e)
@@ -152,6 +153,8 @@ def fire(fight, when, cr=None, spell=None):
         if "aura" in need and not fight.auras.on_hero(need["aura"]):
             continue
         if "life" in need and pct(fight.hp, fight.max_hp) >= need["life"]:
+            continue
+        if need.get("stun") and not fight.stunned:
             continue
         if spell is not None and any(mask) and (target is None
                                                  or not any(a & b for a, b in zip(mask, target[talents.MASK]))):

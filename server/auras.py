@@ -24,6 +24,7 @@ from common import log
 SPELLS = {r[0]: r for r in tables.load("spell_new")[1]}
 EFFECTS = {r[0]: r for r in tables.load("spell_effect")[1]}
 AURA_ADD, AURA_REMOVE = 0x2b6, 0x2b8
+BUFF_TARGETS = (1, 6, 11)  # spell_effect col 4 of modifiers on the caster (6: item scrolls)
 UNLIMITED = 9999999      # Energy Field base: not a shield, a change of the damage taken
 
 
@@ -37,7 +38,7 @@ def self_buff(spell):
     es = aura_effects(spell)
     r = SPELLS.get(spell)
     others = [e for e in (r[33:38] if r else []) if e in EFFECTS and EFFECTS[e][6] != 1]
-    return bool(es) and not others and all(kind(e[22]) == "buff" and e[4] in (1, 11) for e in es)
+    return bool(es) and not others and all(kind(e[22]) == "buff" and e[4] in BUFF_TARGETS for e in es)
 
 
 def kind(desc):
@@ -100,7 +101,7 @@ class Auras:
                 on_hero = True
             elif k == "buff":
                 on_hero = True
-                buff = buff or e[4] in (1, 11)
+                buff = buff or e[4] in BUFF_TARGETS
             elif k == "shield" and base >= UNLIMITED:    # e.g. Bolstering Charge: 30% less damage
                 pct = struct.unpack("<i", struct.pack("<I", e[11] & 0xffffffff))[0]
                 self.reduce[spell] = (time.monotonic() + dur / 1000, pct)
@@ -114,16 +115,21 @@ class Auras:
                 on_hero = True
                 log(f"GS   {r[3]}: shield of {self.shield}")
         if buff:                 # attribute modifiers on the hero while the aura lasts
-            self.buffs[spell] = time.monotonic() + dur / 1000
-            log(f"GS   {r[3]}: buff for {dur / 1000:.0f} s")
-            self.s.combat.on_stats_changed()
-            self.spawn(self.end_buff(spell, dur / 1000))
-        if on_hero:
+            self.start_buff(spell, dur / 1000)
+        elif on_hero:
             self.active[spell] = time.monotonic() + dur / 1000
             self.show(self.s.hero_guid, spell, dur)
         if on_cr:
             self.show(cr.guid, spell, dur)
             self.spawn(self.hide_later(cr, spell, dur / 1000))
+
+    def start_buff(self, spell, secs):
+        """A buff on the hero for secs (also the ones of used items, saved by usable.py)."""
+        self.buffs[spell] = self.active[spell] = time.monotonic() + secs
+        self.show(self.s.hero_guid, spell, secs * 1000)
+        log(f"GS   {SPELLS[spell][3]}: buff for {secs:.0f} s")
+        self.s.combat.on_stats_changed()
+        self.spawn(self.end_buff(spell, secs))
 
     def spawn(self, coro):
         self.tasks = [t for t in self.tasks if not t.done()]
@@ -194,6 +200,8 @@ class Auras:
 
     def absorb(self, dmg):
         """Damage to the hero left after the damage reductions and the shield."""
+        import talents
+        dmg = talents.apply(dmg, self.s.combat.mods(), "taken")     # e.g. Rock Mass: -30%
         now = time.monotonic()
         pct = sum(p for end, p in self.reduce.values() if end > now)
         if pct:

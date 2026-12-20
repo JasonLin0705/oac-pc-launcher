@@ -33,7 +33,7 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `auras.py` | effetti nel tempo delle abilità con le icone: danno e cura nel tempo, stordimento, scudo |
 | `items.py`, `loot.py` | borsa (oggetti, pile, riordino), bottino dei mostri e denaro |
 | `equipment.py` | equipaggiamento: Equip dal suggerimento, trascinamento, aspetto dell'eroe |
-| `usable.py` | oggetti usabili (pozioni) |
+| `usable.py` | oggetti usabili: pozioni di vita e mana, cibo e bevande (cura nel tempo, si interrompe muovendosi o combattendo), pergamene e benedizioni (buff agli attributi, salvati tra un login e l'altro), sacchetti regalo ed Energy Packet, libri di sintesi (materiali → oggetto), pergamene di teletrasporto (barra di lancio, muoversi la annulla), valute; gli oggetti di classe 12 (es. Teleport: Greenmont (Permanent)) non si consumano |
 | `merchants.py` | mercanti: lista merci, compra, vendi |
 | `teleport.py` | teletrasporto, rinascita al cimitero più vicino, mappa dei viaggi e dialoghi dei teletrasportatori |
 | `chat.py` | chat tra i giocatori collegati (freccia in basso al centro) |
@@ -43,12 +43,12 @@ e metti l'indirizzo del server (manda tutti i `*.gameloft.com` lì e rimappa 80/
 | `mail.py` | posta: cassette delle lettere (oggetti di tipo 8), lettura, invio e risposta, allegati e soldi, eliminazione; lettere in data/mail.json per 30 giorni |
 | `mounts.py` | cavalcature: permesso della razza, oggetti "Bond" che le insegnano, Use nella scheda Mount per salire/scendere (+velocità) |
 | `wildmounts.py` | cavalcature selvatiche ("Trappable Mount"): una per mappa, varianti rare annunciate in chat, camminano nel loro giro; la "Capture Trap" le cattura e mette il Bond nello zaino |
-| `bosses.py` | boss: fasi a soglie di vita (rinforzi, rabbia), abilità con barra di lancio da schivare, veleni, grida in chat |
+| `bosses.py` | boss: fasi a soglie di vita (rinforzi, rabbia), abilità con barra di lancio da schivare, veleni, stordimento dell'eroe (niente attacchi né abilità per qualche secondo), grida in chat |
 | `crafting.py` | mestieri (Garment, Leather, Foundry): manuali che insegnano mestiere e ricette, "Produce" con materiali e barra di lancio, punti e grado nella pagina del mestiere |
 | `currency.py` | Hero Emblems (campo 80): 2 per quest, 5% per mostro; pagano gli ultimi gradini dello zaino |
 | `stats.py` | scheda Attributi del personaggio (attributi per classe/livello + equipaggiamento, danni, armatura) |
 | `storage.py` | acquisto di caselle dello zaino (casella "+6 slots" nello zaino) |
-| `talents.py` | talenti 4.2.5: Maestria (es. Bloodseeker / Guard) e un talento per fila dal livello 15; effetti: le abilità attive dei talenti si imparano e si lanciano, le passive cambiano vita, attacco, armatura, critico, cure ricevute; i buff a tempo (es. Battle Cry +5% attacco) contano finché dura l'aura; i talenti che modificano altre abilità cambiano durata, costo, danno e assorbimento (es. Invincible: Blood Rain dura il doppio); i talenti con probabilità (`procs.py`) scattano su attacco normale, colpo subito o abilità lanciata (es. Tempest's Fury, Bolstering Charge), con le condizioni sulla vita e la ricarica interna (es. Indomitability sotto il 31% di vita, una volta ogni 2 minuti) e quelle su un effetto già attivo (es. Entrancing Void con Bottomless Void) |
+| `talents.py` | talenti 4.2.5: Maestria (es. Bloodseeker / Guard) e un talento per fila dal livello 15; effetti: le abilità attive dei talenti si imparano e si lanciano, le passive cambiano vita, attacco, armatura, critico, cure ricevute; i buff a tempo (es. Battle Cry +5% attacco) contano finché dura l'aura; i talenti che modificano altre abilità cambiano durata, costo, danno e assorbimento (es. Invincible: Blood Rain dura il doppio); i talenti con probabilità (`procs.py`) scattano su attacco normale, colpo subito o abilità lanciata (es. Tempest's Fury, Bolstering Charge), con le condizioni sulla vita e la ricarica interna (es. Indomitability sotto il 31% di vita, una volta ogni 2 minuti) e quelle su un effetto già attivo (es. Entrancing Void con Bottomless Void) o sull'eroe stordito (Rock Mass); le abilità che chiedono un oggetto indossato (es. Bottomless Void: uno scudo) e le passive che lo chiedono contano solo con quell'oggetto |
 | `quests.py`, `skills.py` | missioni; abilità e barra degli incantesimi (salvata) |
 | `tables.py` | tabelle del gioco lette dall'OBB del giocatore (`gamedata/*.obb`, o `$OAC_OBB`) |
 | `legacy13/` | il server della 1.3 (riferimento per lobby e protocollo di gioco) |
@@ -58,8 +58,8 @@ Il client oggi arriva a: Termini d'uso → login → selezione del personaggio �
 combatte, si raccoglie il bottino, si equipaggia, si usano le pozioni, si compra e vende dai mercanti
 (Barbara al villaggio), si muore e si rinasce sul posto o al cimitero.
 
-Non ancora: banca (il client 4.2.5 non ha la finestra); i talenti con probabilità che chiedono che l'eroe sia
-stordito (l'eroe non può ancora esserlo);
+Non ancora: banca (il client 4.2.5 non ha la finestra); fuochi d'artificio, bacchette di trasformazione,
+cuccioli e aquiloni (gli oggetti restano nello zaino); l'animazione seduta mentre si mangia;
 le ricariche e i tempi di lancio sono del client (il server non li controlla).
 I teletrasportatori dei villaggi funzionano: fumetto giallo accanto al ritratto dell'NPC → "Yes".
 

@@ -95,6 +95,20 @@ def weapon(c):
     return None
 
 
+def meets(c, spell_row):
+    """A spell's equipment requirement (spell_new col 12 position: 13 main hand, 14 off hand,
+    15 ranged; col 13 item class; col 14 bit mask of item subclasses, e.g. 14 / 4 / 1 << 5 = a
+    shield, for Bottomless Void): the client greys the spell out without it."""
+    pos, cls, mask = spell_row[12], spell_row[13], spell_row[14]
+    if not isinstance(pos, int) or pos < 0 or not isinstance(cls, int) or cls < 0 or cls > 99:
+        return True
+    it = at(c, pos)
+    r = row(it) if it else None
+    if r is None or r[items.C_CLASS] != cls:
+        return False
+    return mask in (0, 0xffffffff, 0x7fffffff) or bool(mask & (1 << r[2]))
+
+
 def armor(c):
     return sum(int(row(it)[54]) for it in equipped(c) if row(it) is not None)
 

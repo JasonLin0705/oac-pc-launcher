@@ -356,6 +356,8 @@ def on_load_map_finish(s, p):
     if mail.mailbox(c["id"]):    # the head mail icon: lit while a letter is unread
         asyncio.get_running_loop().call_later(7, lambda: mail.of(s).send_list(8))
     teleport.on_loaded(s)      # after a teleport to another map
+    if usable.saved_buffs(c):     # scrolls and blessings still running (icons once the HUD is up)
+        asyncio.get_running_loop().call_later(7, lambda: usable.restore(s, fight(s)))
     cf = crafting.fields(c)       # the profession page reads them only from updates
     if cf:
         asyncio.get_running_loop().call_later(7, lambda: s.send(0x9e, combat.value_update(s.hero_guid, cf)))
@@ -406,6 +408,8 @@ def on_move(s, p, moving):
         refresh_view(s)
         if getattr(s, "crafting", None):
             s.crafting.on_move()
+        if getattr(s, "usable", None):
+            s.usable.on_move()
         if not moving:
             characters.update(c["id"], pos=c["pos"], facing=o)
 

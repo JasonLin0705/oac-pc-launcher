@@ -70,6 +70,8 @@ def values(c):
     lvl = c.get("level", 1)
     import talents
     m = talents.mods(c, combat_buffs(c))
+    for k, stat in ((STR, "str"), (AGI, "agi"), (STA, "sta"), (WIS, "wis")):    # scrolls, blessings
+        a[k] = talents.apply(a[k], m, stat)
     v[1] = max(1, talents.apply(c.get("max_hp", 250), m, "max_hp") * 5 // 100)
     v[2], v[3], v[4], v[5] = a[STR], a[AGI], a[STA], a[WIS]
     v[6] = talents.apply(equipment.armor(c), m, "armor")
