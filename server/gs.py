@@ -98,6 +98,10 @@ class Session:
         self.uid = None
 
     def send(self, op, payload=b"", quiet=False):
+        if getattr(self, "left_world", False) and op not in SELECT_OPS:
+            # a timer of the hero that has just left the world (Main Menu / Character List)
+            log(f"GS S->C 0x{op:03x} scartato: l'eroe ha lasciato il mondo")
+            return
         pkt = struct.pack("<HHH", len(payload) + 6, op, 0) + payload
         if not quiet:
             log(f"GS S->C 0x{op:03x} len={len(payload)}\n{hexdump(payload)}")
@@ -129,14 +133,32 @@ class Session:
             import traceback
             log(f"GS errore nel server:\n{traceback.format_exc()}")
         log(f"GS disconnesso {self.peer}")
-        cb = getattr(self, "combat", None)
-        if cb is not None:
-            cb.close()
-        chat.leave(self)
-        c = getattr(self, "hero", None)
-        if c is not None and "pos" in c:
-            characters.update(c["id"], pos=c["pos"], facing=c.get("facing", 0.0))
+        leave_world(self)
         self.w.close()
+
+
+# What the login and character select screens receive: everything else is world traffic.
+SELECT_OPS = {0x05, 0x07, 0x2d, 0x33, 0x44, 0x46, 0x48, 0x4c, 0x4d, 0x5d}
+# Session attributes that belong to the connection, not to the hero in the world.
+SESSION_KEYS = {"r", "w", "peer", "uid", "token"}
+
+
+def leave_world(s):
+    """The hero leaves the world (disconnection, Main Menu, Character List): fights and timers stop,
+    the position is saved and every piece of state of that hero is dropped from the session, so the
+    next character login starts clean."""
+    cb = getattr(s, "combat", None)
+    if cb is not None:
+        cb.close()
+    chat.leave(s)
+    c = getattr(s, "hero", None)
+    if c is not None and "pos" in c:
+        characters.update(c["id"], pos=c["pos"], facing=c.get("facing", 0.0))
+    if c is not None:
+        for k in list(vars(s)):
+            if k not in SESSION_KEYS:
+                delattr(s, k)
+        s.left_world = True
 
 
 LOGIN_OK = 0x4001
@@ -320,6 +342,7 @@ def on_char_login(s, p):
         log(f"GS login personaggio: {cid} non trovato")
         s.send(0x44, struct.pack("<I", 0x4002))
         return
+    s.left_world = False
     s.hero = c
     s.hero_guid = guid(c)
     m, (x, y, z) = c.get("map", 1), c.get("pos", (0.0, 0.0, 0.0))
@@ -329,6 +352,24 @@ def on_char_login(s, p):
     s.send(0x44, struct.pack("<IQH3f", LOGIN_OK, guid(c), m, x, y, z) + pstr(c["name"]))
     # 0x4d (libGame 0x54d818): carica la mappa: u64 id, u16 mappa, 3 float posizione
     s.send(0x4d, struct.pack("<QH3f", guid(c), m, x, y, z))
+
+
+@handler(0x06)  # Options > Main Menu: u64 hero (libGame 0x54a2f4, sent by the menu at 0x6be74c)
+def on_main_menu(s, p):
+    """The hero leaves the world and the client goes back to the account screen: 0x07 (libGame
+    0x54db30, no data) runs the return to the main menu; the client then logs in again from scratch."""
+    log(f"GS Main Menu: {getattr(s, 'hero', {}).get('name')!r} lascia il mondo")
+    leave_world(s)
+    s.send(0x07)
+
+
+@handler(0x45)  # Options > Character List: u64 hero (libGame 0x54a430, sent by the menu at 0x6be5c4)
+def on_char_logout(s, p):
+    """The hero leaves the world on the same connection: 0x46 (libGame 0x54daf8, no data) brings the
+    client back to the character select screen, which then asks for the list again (0x4b)."""
+    log(f"GS Character List: {getattr(s, 'hero', {}).get('name')!r} lascia il mondo")
+    leave_world(s)
+    s.send(0x46)
 
 
 @handler(0x4e)  # mappa caricata: u16 mappa, u32, u32 (ora del client?)

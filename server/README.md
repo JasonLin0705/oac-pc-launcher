@@ -84,6 +84,8 @@ un personaggio di livello 70: qui è sempre disponibile (`UNLOCK_ALL_CLASSES` in
 Protocollo del game server (in `gs.py` i dettagli): frame `u16 lunghezza | u16 opcode | u16 contatore | dati`;
 login 0x04→0x05, controllo nome 0x5c→0x5d, creazione 0x47→0x48, lista 0x4b→0x4c,
 PLAY 0x43→0x44 (login personaggio) + 0x4d (carica mappa), mappa caricata 0x4e→0x94 (dati dell'eroe).
+Menu Options: Character List 0x45→0x46 (torna alla selezione personaggi, poi di nuovo 0x4b), Main Menu 0x06→0x07
+(torna alla schermata dell'account, il client chiude la connessione).
 
 L'eroe entra nel mondo (mappa 1), si muove (0x223 movimento, 0x224 fermo: la posizione viene salvata) e vede
 creature e NPC entro 40 m (0x94 con id di tipo 0x40a).
