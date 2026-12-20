@@ -93,6 +93,7 @@ def attack_power(c, m=None):
         melee, ranged = a[STR] + a[AGI], 2 * a[AGI]
     else:
         melee, ranged = 2 * a[STR], a[AGI]
+    melee, ranged = melee + a.get(ITEM_AP, 0), ranged + a.get(ITEM_RAP, 0)     # "attack power +x" on gear
     return talents.apply(melee, m, "attack"), talents.apply(ranged, m, "attack")
 
 
@@ -117,9 +118,26 @@ def attributes(c):
             continue
         for i in range(min(r[27], 10)):
             t, v = r[28 + 2 * i], r[29 + 2 * i]
-            if t in out and isinstance(v, (int, float)):
-                out[t] += int(v)
+            if isinstance(t, int) and isinstance(v, (int, float)):
+                out[t] = out.get(t, 0) + int(v)
     return out
+
+
+# other item attributes (items col 28.. type = the spell attribute id of 'Modify Attribute' - 14, seen
+# from the client's own spell texts: 25..28 str..wis = items 11..14, 29 attack power, 30 ranged attack
+# power, 38 magic attack power = spell power, 41 healing power)
+ITEM_AP, ITEM_RAP, ITEM_SPELL_POWER, ITEM_HEAL_POWER = 15, 16, 24, 27
+
+
+def spell_power(c, m=None):
+    """Spell power: the gear's plus 1 per wisdom (our guess: the wiki has no 4.x formula)."""
+    a = buffed(c, m)
+    return a.get(ITEM_SPELL_POWER, 0) + a[WIS]
+
+
+def healing_power(c, m=None):
+    a = buffed(c, m)
+    return a.get(ITEM_HEAL_POWER, 0) + a[WIS]
 
 
 def combat_buffs(c):
@@ -149,7 +167,9 @@ def values(c):
     v[7], v[8], v[9] = lo, hi, int(combat.SWING_S * 1000)
     v[23] = int(crit_pct(c, m))
     v[51] = int(dodge_pct(c, m))
-    v[43] = a[WIS]
+    sp = spell_power(c, m)
+    v[37:43] = [sp] * 6
+    v[43] = healing_power(c, m)
     return v
 
 

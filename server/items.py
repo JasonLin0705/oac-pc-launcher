@@ -105,6 +105,7 @@ def give(s, entry, count=1):
             send_count(s, it)
             if not count:
                 save(c)
+                quest_hook(s, entry)
                 return True
     while count > 0:
         slot = free_slot(c)
@@ -119,7 +120,16 @@ def give(s, entry, count=1):
         count -= n
     log(f"GS in the bag: {name(entry)} ({entry})")
     save(c)
+    quest_hook(s, entry)
     return True
+
+
+def quest_hook(s, entry, gained=True):
+    """Quest counters follow the quest items in the bag (and some items start a quest)."""
+    import quests
+    if entry in quests.QUEST_ITEMS or (gained and entry in quests.START_ITEMS):
+        q = quests.of(s)
+        q.on_item(entry) if gained else q.update_items()
 
 
 def take(s, it, n=None):
@@ -133,6 +143,7 @@ def take(s, it, n=None):
         remove_item(s, it)
         c["bag"].remove(it)
     save(c)
+    quest_hook(s, it["entry"], gained=False)
 
 
 def count_of(c, entry):

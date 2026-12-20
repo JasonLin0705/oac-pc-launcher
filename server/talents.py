@@ -26,8 +26,8 @@ Spell modifiers ('Modifier Spell Flat' col 7 = 8, '... by PCT' col 7 = 9, both '
 the spells whose family mask (spell_new col 44..60) shares a bit with the talent spell's mask
 (e.g. Dominate col 55 = 32 and the 4.2.5 Charge col 55 = 0x8e0). col 11 = what: 1 duration (ms),
 4 critical chance, 6 cooldown (ms), 5 casting time, 7 cost, 11 damage, 33 absorbed damage.
-The server uses duration, cost, damage and absorption; cooldowns and casting times are the
-client's (the server does not check them).
+The server uses duration, cost, damage, absorption and cooldown (spells.Cooldowns refuses a cast
+that comes too early); casting times are the client's.
 Timed buffs from active talent spells (e.g. Battle Cry, +5% attack power for 5 minutes) count while
 their aura is on the hero (auras.Auras.buffs). Procs ('Trigger Spell') are not done yet.
 """

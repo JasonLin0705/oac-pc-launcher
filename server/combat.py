@@ -29,6 +29,7 @@ import auras
 import equipment
 import power
 import procs
+import spells
 import stats
 import talents
 from common import log
@@ -131,6 +132,7 @@ def damage_range(c, m=None):
         lo, hi = lo + w[0], hi + w[1]
     a = stats.buffed(c, m)
     ap = a[stats.STR] + a[stats.AGI] if c.get("kind", 1) == 3 else 2 * a[stats.STR]
+    ap += a.get(stats.ITEM_AP, 0)
     bonus = int(ap * SWING_S / 14)
     return lo + bonus, hi + bonus
 
@@ -154,6 +156,7 @@ class Combat:
         self.stunned_until = 0.0  # the hero cannot attack or cast (bosses.py "stun")
         self.regen_task = asyncio.ensure_future(self.regen_loop())
         self.auras = auras.Auras(s)
+        self.cooldowns = spells.Cooldowns()
         self.power = power.Power(s, lambda: bool(self.aggro) or (self.task is not None and not self.task.done()))
 
     def close(self):
@@ -410,7 +413,7 @@ class Combat:
         asyncio.ensure_future(self.corpse(cr, loot.CORPSE_LOOT_S if has_loot else CORPSE_S))
         self.give_xp(kill_xp(self.hero.get("level", 1), cr.level))
         import quests
-        quests.on_kill(self.s, cr.entry, log)
+        quests.on_kill(self.s, cr)
         import currency
         currency.on_kill(self.s)
 
@@ -475,36 +478,44 @@ class Combat:
         if row is not None and not equipment.meets(self.hero, row):
             log(f"GS {spell}: needs an item that is not worn")
             return
+        ready, left = self.cooldowns.ready(self.hero, spell)
+        if not ready and not FREE_CAST:
+            log(f"GS {spell}: cooldown, {left:.1f} s left")
+            return
         if not FREE_CAST and not self.power.can_pay(spell, self.hero):
             kind, amount = power.cost(spell, self.hero)
             log(f"GS {spell}: not enough {power.NAMES.get(kind)} ({self.power.cur}/{amount})")
             return
         if not FREE_CAST:
             self.power.pay(spell, self.hero)
+        self.cooldowns.start(self.hero, spell)
+        level = self.hero.get("level", 1)
         if auras.self_buff(spell) or (row is not None and row[30] == TARGET_ALLY):
             # e.g. Battle Cry, Bottomless Void: on the hero, whatever the target
             self.s.send(0x24b, struct.pack("<QIIf", self.hero_guid(), spell, 0, 0.0)
                         + target_struct(self.hero_guid(), tuple(self.hero["pos"])) + b"\0")
-            self.auras.apply(spell, None, self.hero.get("level", 1))
+            if row is not None:
+                spells.Cast(self, spell).run(None)          # heals, resource
+            self.auras.apply(spell, None, level)
             procs.fire(self, procs.SPELL_CAST, None, spell)
             return
         tgt = target_struct(cr.guid, cr.pos) if cr else target_struct(self.hero_guid(), tuple(self.hero["pos"]))
         self.s.send(0x24b, struct.pack("<QIIf", self.hero_guid(), spell, 0, 0.0) + tgt + b"\0")
-        level = self.hero.get("level", 1)
         spell = TEST_AURA or spell
+        if row is None:
+            return
         if cr is not None and cr.hp > 0:
             self.target = cr.guid
-            if self.in_range(cr, 6.0):
-                self.hit(cr, talents.modify(self.hero, spell, talents.DAMAGE, int(self.damage() * 1.5)), crit=True)
-                if cr.hp > 0:
-                    self.auras.apply(spell, cr, level)
-                else:
-                    self.auras.apply(spell, None, level)
+            if self.in_range(cr, spells.spell_range(spell) + 1.5):
+                spells.Cast(self, spell).run(cr)
+                self.auras.apply(spell, cr if cr.hp > 0 else None, level)
                 procs.fire(self, procs.SPELL_CAST | procs.SPELL_HIT, cr, spell)
             else:
+                log(f"GS {spell}: target out of range ({spells.spell_range(spell):.0f} m)")
                 procs.fire(self, procs.SPELL_CAST, cr, spell)
             if cr.hp > 0:
                 self.start_auto(cr.guid)
         else:
+            spells.Cast(self, spell).run(None)           # heals, areas around the hero
             self.auras.apply(spell, None, level)      # spells on the hero (heal over time, shield)
             procs.fire(self, procs.SPELL_CAST, None, spell)

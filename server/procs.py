@@ -171,18 +171,7 @@ def cast(fight, spell, cr, depth=0):
         return
     log(f"GS proc: {r[3]} ({spell})")
     alive = cr is not None and not cr.dead and cr.hp > 0
-    for e in r[33:38]:
-        e = talents.EFFECTS.get(e)
-        if e is None or e[21] != "Immediately" or not isinstance(e[9], int):
-            continue
-        what = str(e[22])
-        if alive and what == "Damage" and e[9] > 0:
-            fight.hit(cr, e[9])
-        elif alive and what.startswith("DamageBy") and "Weapon" in what and e[9] > 0:
-            fight.hit(cr, fight.damage() * e[9] // 100)
-        elif what.startswith("Health by PCT") and e[9] > 0:
-            fight.heal(fight.max_hp * e[9] // 10000)
-        elif e[7] == 9 and e[11] in talents.SPELLS and roll(e[9]):
-            cast(fight, e[11], cr if alive else None, depth + 1)
-        alive = cr is not None and not cr.dead and cr.hp > 0
+    import spells                     # damage, heals, resource and chained spells (spells.py)
+    spells.Cast(fight, spell).run(cr if alive else None, depth + 1)
+    alive = cr is not None and not cr.dead and cr.hp > 0
     fight.auras.apply(spell, cr if alive else None, fight.hero.get("level", 1))

@@ -356,6 +356,7 @@ def on_load_map_finish(s, p):
     if mail.mailbox(c["id"]):    # the head mail icon: lit while a letter is unread
         asyncio.get_running_loop().call_later(7, lambda: mail.of(s).send_list(8))
     teleport.on_loaded(s)      # after a teleport to another map
+    asyncio.get_running_loop().call_later(7, lambda: quests.of(s).sync_objects(reset=True))
     if usable.saved_buffs(c):     # scrolls and blessings still running (icons once the HUD is up)
         asyncio.get_running_loop().call_later(7, lambda: usable.restore(s, fight(s)))
     cf = crafting.fields(c)       # the profession page reads them only from updates
@@ -363,6 +364,8 @@ def on_load_map_finish(s, p):
         asyncio.get_running_loop().call_later(7, lambda: s.send(0x9e, combat.value_update(s.hero_guid, cf)))
     if os.environ.get("OAC_TEST_FIGHT") == "1":       # tests: go to the nearest monster and fight it
         asyncio.get_running_loop().call_later(12, lambda: test_fight(s))
+    if os.environ.get("OAC_TEST_TALK"):              # tests: talk to the NPC of this entry (quest dialog)
+        asyncio.get_running_loop().call_later(12, lambda: test_talk(s, int(os.environ["OAC_TEST_TALK"])))
     probe = os.environ.get("OAC_TEST_FIELDS")          # tests: "lo-hi" hero fields = 1000 + index
     if probe:
         lo, hi = map(int, probe.split("-")[:2])
@@ -385,7 +388,30 @@ def test_fight(s):
     def go():
         cb.provoke(cr)
         cb.start_auto(cr.guid)
+        spell = int(os.environ.get("OAC_TEST_CAST", "0"))     # tests: cast it now, again 1 s later
+        if spell:                                              # (cooldown), and after 20 s
+            for t in (2, 3, 22):
+                asyncio.get_running_loop().call_later(t, lambda: cb.cast(spell, cr.guid))
     teleport.go(s, c.get("map", 1), (cr.pos[0] + 1.0, cr.pos[1], cr.pos[2]), go)
+
+
+def test_talk(s, entry):
+    npc = next((cr for cr in getattr(s, "creatures", {}).values() if cr.entry == entry), None)
+    if npc is None:
+        log(f"GS test talk: NPC {entry} not in view")
+        return
+    qs = quests.of(s)
+    qs.on_talk(npc, log)
+    if os.environ.get("OAC_TEST_FINISH") == "1":     # tests: 25 s later the quests are done, talk again
+        def finish():
+            for q in list(qs.active()):
+                for o in quests.objectives(int(q)):
+                    if o.kills:
+                        qs.active()[q][o.i] = o.kills
+                    if o.item:
+                        items.give(s, o.item, o.items)
+            qs.on_talk(npc, log)
+        asyncio.get_running_loop().call_later(25, finish)
 
 
 VIEW_RADIUS = 40.0
@@ -540,9 +566,7 @@ def on_select_target(s, p):
             loot.of(s).open(s.target)
         return
     if cr is not None and cr.friendly:
-        if getattr(s, "quests", None) is None:
-            s.quests = quests.Quests(s)
-        s.quests.on_talk(cr, log)
+        quests.of(s).on_talk(cr, log)
         return
     log(f"GS attacco su {s.target:#x}")
     fight(s).start_auto(s.target)
@@ -557,27 +581,41 @@ def fight(s):
 
 @handler(0x443)
 def on_quest_status(s, p):
-    if getattr(s, "hero", None) is None:
+    if getattr(s, "hero", None) is None or len(p) < 8:
         return
-    if getattr(s, "quests", None) is None:
-        s.quests = quests.Quests(s)
-    s.quests.on_status(struct.unpack_from("<Q", p)[0])
+    quests.of(s).on_status(struct.unpack_from("<Q", p)[0])
+
+
+@handler(0x444)
+def on_quest_get(s, p):
+    """C->S 0x444 u64 npc: sent by the client after Accept and after Complete (next quest)."""
+    if getattr(s, "hero", None) is not None and len(p) >= 8:
+        quests.of(s).on_get_quests(struct.unpack_from("<Q", p)[0])
 
 
 @handler(0x446)
 def on_quest_accept(s, p):
+    if getattr(s, "hero", None) is None or len(p) < 12:
+        return
     npc, q = struct.unpack_from("<QI", p)
-    if getattr(s, "quests", None) is None:
-        s.quests = quests.Quests(s)
-    s.quests.on_accept(npc, q, log)
+    quests.of(s).on_accept(npc, q, log)
 
 
-@handler(0x447)  # da verificare: pulsante Complete (0x503 della 1.3), u64 npc, u32 quest
+@handler(0x447)
 def on_quest_finish(s, p):
+    """C->S 0x447 (0x2f61b0): u64 npc, u32 quest, u32 chosen reward (Complete button)."""
+    if getattr(s, "hero", None) is None or len(p) < 12:
+        return
     npc, q = struct.unpack_from("<QI", p)
-    if getattr(s, "quests", None) is None:
-        s.quests = quests.Quests(s)
-    s.quests.on_finish(npc, q, log, fight(s).give_xp)
+    choice = struct.unpack_from("<I", p, 12)[0] if len(p) >= 16 else None
+    quests.of(s).on_finish(npc, q, choice, fight(s).give_xp, log)
+
+
+@handler(0x448)
+def on_quest_drop(s, p):
+    """C->S 0x448: u32, u32 (log position and quest) - the Drop button of the quest log."""
+    if getattr(s, "hero", None) is not None and len(p) >= 8:
+        quests.of(s).on_drop(*struct.unpack_from("<II", p), log)
 
 
 @handler(0x442)  # u64 npc, u32: arriva quando si apre il dialogo (nessuna risposta)
@@ -830,7 +868,11 @@ def on_item_use(s, p):
     """C->S 0x31b: u32 position, u64 item, target (see usable.py)."""
     if getattr(s, "hero", None) is None or len(p) < 12:
         return
-    usable.use(s, fight(s), *usable.parse(p))
+    pos, item, target = usable.parse(p)
+    if target >> 32 == quests.OBJECT_TYPE:          # as in 1.3: "use" on a ground object
+        quests.of(s).use_object(target)
+        return
+    usable.use(s, fight(s), pos, item, target)
 
 
 @handler(0x323)

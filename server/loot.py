@@ -126,6 +126,9 @@ class Loot:
 
     def on_kill(self, cr, test=False):
         m, its = roll(cr.level, test, getattr(cr, "entry", None))
+        import quests
+        its = [(e, n) for e, n in its if e not in quests.QUEST_ITEMS]   # only while a quest needs them
+        its += quests.of(self.s).extra_loot(cr)
         d = DB.get(getattr(cr, "entry", None))
         for e in (d["given"] if d else []):
             if e not in ITEMS:
@@ -176,9 +179,6 @@ class Loot:
                 if items.give(self.s, it["entry"], it["count"]):
                     lt["items"][i] = None
                     self.s.send(0x30b, struct.pack("<QIQ", corpse, i, self.s.hero_guid))
-                    q = getattr(self.s, "quests", None)
-                    if q is not None and hasattr(q, "on_item"):
-                        q.on_item(it["entry"])
         if not lt["money"] and not any(lt["items"]):
             self.s.send(0x305, struct.pack("<QB", corpse, 0))    # empty: stops sparkling
             self.corpses.pop(corpse, None)
