@@ -120,6 +120,21 @@ def death_cost(level):
 REGEN_S, REGEN_PCT, PEACE_S = 3.0, 0.05, 6.0   # out of combat for PEACE_S: +5% life every 3 s
 AGGRO_RANGE = MELEE_RANGE + 1.5                   # monsters do not walk yet: they hit when close
 UNIT_REVIVE = 0x92   # S->C u64 unit -> unit vfunc +0x298 (next to status +0x2c0): guess for 1.3 0x105
+# creature_spawns col 34 packs: pulling one monster drags its nearby group-mates in too (world.group).
+GROUP_LINK_RANGE = float(os.environ.get("OAC_MOB_GROUP_RANGE", "22"))
+
+
+def group_mates(creatures, cr, rng=GROUP_LINK_RANGE):
+    """The living, hostile creatures in cr's pack (same world.group) within rng on the same map.
+    Pure (no packets, no tasks) so it is unit-testable. A solo monster (group == own id) has none."""
+    gid = getattr(cr, "group", 0)
+    out = []
+    for o in creatures:
+        if (o is not cr and gid and getattr(o, "group", 0) == gid and not o.dead
+                and not getattr(o, "friendly", False) and o.map == cr.map
+                and (o.pos[0] - cr.pos[0]) ** 2 + (o.pos[2] - cr.pos[2]) ** 2 <= rng * rng):
+            out.append(o)
+    return out
 
 
 def damage_range(c, m=None):
@@ -217,11 +232,16 @@ class Combat:
         except asyncio.CancelledError:
             return
 
-    def provoke(self, cr):
-        """cr fights back until it or the hero dies (or the hero gets away)."""
+    def provoke(self, cr, link=True):
+        """cr fights back until it or the hero dies (or the hero gets away). link=True also pulls the
+        rest of cr's pack (creature_spawns col 34, world.group) that is nearby; the pulled mates are
+        provoked with link=False so the pull does not cascade through the whole zone."""
         if cr.friendly or cr.guid in self.aggro:
             return
         self.aggro[cr.guid] = asyncio.ensure_future(self.monster_loop(cr))
+        if link and not os.environ.get("OAC_NO_MOB_GROUPS"):
+            for mate in group_mates(self.s.creatures.values(), cr):
+                self.provoke(mate, link=False)
 
     async def monster_loop(self, cr):
         import bosses
