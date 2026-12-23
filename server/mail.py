@@ -168,6 +168,8 @@ class Mail:
             self.on_send(p)
         elif cmd == 5 and len(p) >= 24:
             self.on_take_item(*struct.unpack_from("<IIII", p, 8))
+        elif cmd == 3 and len(p) >= 12:
+            self.on_return(struct.unpack_from("<I", p, 8)[0])
         elif cmd == 6 and len(p) >= 12:
             mid = struct.unpack_from("<I", p, 8)[0]
             if self._mine(mid):
@@ -220,6 +222,26 @@ class Mail:
             loot.give_money(self.s, -money)
         deliver(target["id"], c["id"], c["name"], title[:60] or "(no subject)", body[:MAX_TEXT], money, sent)
         self.s.send(OP_S, struct.pack("<II", 2, 0))
+
+    def on_return(self, mid):
+        """Resend / return-to-sender (the "Rispedisci" button, the author's TODO): bounce the letter
+        back to whoever sent it, carrying its money and attachments, and drop it from our mailbox.
+        The exact 0x50e command is NOT confirmed against the client (handled as command 3 here, an
+        otherwise unused slot); confirm from a real session and adjust. Safe no-op if the letter is
+        not ours or has no known sender, so a wrong guess does nothing harmful."""
+        m = self._mine(mid)
+        if m is None:
+            return self.s.send(OP_S, struct.pack("<II", 3, ERR))
+        if not m.get("from") or m["from"] == self.me:
+            return self.fail(3, "This letter cannot be returned.")
+        c = self.s.hero
+        title = ("Returned: " + m["title"])[:60]
+        deliver(m["from"], c["id"], c["name"], title, m["body"],
+                money=m.get("money", 0), its=m.get("items", []))
+        _update(mid, lambda db, x: db["mails"].remove(x))
+        log(f"GS mail {mid} returned to sender {m['from']} by {c['name']}")
+        self.s.send(OP_S, struct.pack("<II", 3, 0))
+        self.send_list(8)
 
     def on_take_item(self, mid, item_id, entry, count):
         m = self._mine(mid)

@@ -43,6 +43,10 @@ LIFETIME = 30 * 60
 RESPAWN = 5 * 60
 TICK = 1.0
 MOVE = 0x96
+# a failed trap startles the mount: it bolts away from the hero for a moment, then calms down
+FLEE_SPEED = float(os.environ.get("OAC_WILD_FLEE_SPEED", "6.5"))
+FLEE_DIST = float(os.environ.get("OAC_WILD_FLEE_DIST", "16.0"))
+FLEE_TIME = float(os.environ.get("OAC_WILD_FLEE_TIME", "3.0"))
 TEST_WANT = int(os.environ.get("OAC_TEST_WILD", "0"))   # tests: this mount, at the point nearest the hero
 
 MAP_NAMES = {}
@@ -109,23 +113,47 @@ class Wild:
         self.seg = 0
         self.sent = {}
         self.born = time.time()
+        self._flee_dest = None     # while fleeing a failed trap: a point to run to
+        self._flee_until = 0.0
+
+    def fleeing(self):
+        return self._flee_dest is not None
 
     def dest(self):
-        return self.path[self.i]
+        return self._flee_dest if self.fleeing() else self.path[self.i]
+
+    def speed(self):
+        return FLEE_SPEED if self.fleeing() else WALK_SPEED
+
+    def startle(self, hero_pos, now):
+        """A trap missed: the mount bolts straight away from the hero, then calms down."""
+        cr = self.cr
+        dx = cr.pos[0] - hero_pos[0]
+        dz = cr.pos[2] - hero_pos[2]
+        d = math.hypot(dx, dz) or 0.001
+        ux, uz = dx / d, dz / d
+        self._flee_dest = (cr.pos[0] + ux * FLEE_DIST, cr.pos[1], cr.pos[2] + uz * FLEE_DIST)
+        self._flee_until = now + FLEE_TIME
+        self.src, self.t0, self.moving = cr.pos, now, True
+        self.seg += 1
 
     def update(self, now):
         cr = self.cr
+        if self.fleeing() and now >= self._flee_until:
+            self._flee_dest = None     # safety cap: the sprint timed out, back to the loop
+            self.moving, self.t1 = False, now + random.uniform(*PAUSE)
         if cr.hp < cr.max_hp:
             return
         if self.moving:
             dx, dy, dz = (self.dest()[k] - self.src[k] for k in range(3))
             dist = math.sqrt(dx * dx + dz * dz) or 0.001
-            f = min(1.0, (now - self.t0) * WALK_SPEED / dist)
+            f = min(1.0, (now - self.t0) * self.speed() / dist)
             cr.pos = (self.src[0] + dx * f, self.src[1] + dy * f, self.src[2] + dz * f)
             cr.facing = math.atan2(dx, -dz)
             if f >= 1.0:
                 self.moving = False
                 self.src = cr.pos
+                self._flee_dest = None     # reached the flee point: calm down
                 self.t1 = now + random.uniform(*PAUSE)
         elif now >= self.t1:
             self.i = (self.i + 1) % len(self.path)
@@ -213,6 +241,13 @@ def on_captured(cr):
         remove(cr.map, "caught")
 
 
+def on_escape(cr, hero_pos):
+    """A trap missed: the mount bolts away from the hero for a few seconds."""
+    w = ACTIVE.get(cr.map)
+    if w is not None and w.cr is cr and not w.cr.dead:
+        w.startle(hero_pos, time.time())
+
+
 def tick(now):
     for m in SPAWNS:
         w = ACTIVE.get(m)
@@ -233,7 +268,7 @@ def tick(now):
             if w.cr.guid in getattr(s, "creatures", {}) and w.sent.get(id(s)) != w.seg:
                 w.sent[id(s)] = w.seg
                 if w.moving:
-                    s.send(MOVE, move_packet(w.cr.guid, w.dest()), quiet=True)
+                    s.send(MOVE, move_packet(w.cr.guid, w.dest(), w.speed()), quiet=True)
 
 
 async def run():

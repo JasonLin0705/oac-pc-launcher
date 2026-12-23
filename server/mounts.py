@@ -223,39 +223,58 @@ for _iid in sorted(ITEMS):
     if _sp in MOUNT_SPELLS and ITEMS[_iid][59] == 1:
         BOND_ITEM.setdefault(_sp, _iid)
 CAPTURE_RANGE = 25.0
+# each failed trap on the same wild mount nudges the next attempt's chance up (a "pity" bonus), so a
+# bad run of rolls never leaves you stuck. Reset when the mount is caught or a fresh one spawns.
+PITY_STEP = int(os.environ.get("OAC_CAPTURE_PITY", "8"))
+PITY_MAX = int(os.environ.get("OAC_CAPTURE_PITY_MAX", "40"))
 
 
 def capture(s, target, chance):
     """Trap ("Capture mount", base = % chance) used on target. False: not usable (the trap stays)."""
     import random
+    import chat
     import wildmounts
     cr = s.creatures.get(target) if target else None
     if cr is None or cr.dead or cr.entry not in PROTO_SPELL or getattr(cr, "captured", False):
-        log(f"GS trap: the target ({target:#x}) is not a mount that can be caught")
+        log(f"GS trap: the target ({target!r}) is not a mount that can be caught")
+        chat.system(s, "That can't be caught with a trap.")
         return False
-    hx, _, hz = s.hero.get("pos", [0, 0, 0])
+    name = SPELLS[PROTO_SPELL[cr.entry]][3]
+    hero_pos = s.hero.get("pos", [0, 0, 0])
+    hx, _, hz = hero_pos
     if (cr.pos[0] - hx) ** 2 + (cr.pos[2] - hz) ** 2 > CAPTURE_RANGE ** 2:
-        log("GS trap: the mount is too far")
+        log(f"GS trap: {name} is too far")
+        chat.system(s, f"The {name} is too far away — get closer before you set the trap.")
         return False
     spell = PROTO_SPELL[cr.entry]
     bond = BOND_ITEM.get(spell)
     if bond is None:
-        log(f"GS trap: no bond item for {SPELLS[spell][3]}")
+        log(f"GS trap: no bond item for {name}")
         return False
-    chance = int(os.environ.get("OAC_TEST_CAPTURE", chance))    # tests: forced % chance
     import items
     if items.free_slot(s.hero) is None:
         log("GS trap: the bag is full")
+        chat.system(s, "Your bag is full — make room before you trap a mount.")
         return False
+    forced = os.environ.get("OAC_TEST_CAPTURE")                 # tests: forced % chance, no pity
+    if forced is not None:
+        eff = int(forced)
+    else:
+        pity = min(PITY_MAX, getattr(cr, "trap_tries", 0) * PITY_STEP)
+        eff = min(100, int(chance) + pity)
     roll = random.randint(1, 100)
-    if roll > chance:
-        log(f"GS trap: {SPELLS[spell][3]} got away ({roll} > {chance}%)")
+    if roll > eff:
+        cr.trap_tries = getattr(cr, "trap_tries", 0) + 1
+        wildmounts.on_escape(cr, hero_pos)                      # startled: it bolts away
+        close = roll - eff <= 10
+        chat.system(s, (f"So close! The {name} wriggled free and bolted." if close
+                        else f"The {name} broke free and bolted!"))
+        log(f"GS trap: {name} got away ({roll} > {eff}%, try {cr.trap_tries})")
         return True
     # the 4.2.5 client does not let us loot the friendly mount (1.3: it lay there, sparkling), so
     # the bond goes straight to the bag and the mount goes away
     items.give(s, bond)
     wildmounts.on_captured(cr)
-    import chat
-    chat.system(s, f"You caught a {SPELLS[spell][3]}! Use the bond in your bag to learn it.")
-    log(f"GS trap: caught {SPELLS[spell][3]} ({roll} <= {chance}%), bond item {bond}")
+    chat.system(s, f"You caught a {name}! Use the bond in your bag to learn it.")
+    log(f"GS trap: caught {name} ({roll} <= {eff}%), bond item {bond}")
     return True
