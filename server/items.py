@@ -185,7 +185,7 @@ def sort_key(it):
 
 def sort_bag(s):
     """C->S 0x32b (0x5934f8, u8 1) = the sort button of the Bag window. Partial stacks are merged
-    (new counts with 0x9e, emptied stacks dropped with 0x321), then every item is moved to its cell
+    (new counts with 0x9e, emptied stacks dropped with 0x9c), then every item is moved to its cell
     with S->C 0x312 (the client swaps it with the item already there)."""
     c = s.hero
     cells = list(bag_range(c))
@@ -222,3 +222,53 @@ def sort_bag(s):
     save(c)
     refresh(s)
     log(f"GS bag sorted: {len(inside)} items")
+
+
+def item_at(c, slot):
+    """The bag item sitting in cell slot, or None."""
+    return next((it for it in bag(c) if it["slot"] == slot), None)
+
+
+def swap_slots(c, src, dst):
+    """Pure bag edit for a drag of an item from cell src to cell dst: swaps the two cells' items
+    (dst empty = a plain move). Returns True if anything changed. Guards same-slot, out-of-range and
+    an empty source. No packets, no save -> trivially testable."""
+    if src == dst:
+        return False
+    cells = bag_range(c)
+    if src not in cells or dst not in cells:
+        return False
+    a = item_at(c, src)
+    if a is None:
+        return False                       # nothing to drag from the source cell
+    b = item_at(c, dst)
+    a["slot"] = dst
+    if b is not None:
+        b["slot"] = src
+    return True
+
+
+def swap_by_slot(s, src, dst):
+    """Handle the drag of a bag item from cell src to cell dst. Reuses the verified 0x312 'move to
+    cell' packet (same one sort_bag uses): the client puts the dragged item into dst, swapping it with
+    whatever was already there, so a single 0x312 realises the whole swap on the client."""
+    c = s.hero
+    a = item_at(c, src)
+    if not swap_slots(c, src, dst):
+        return False
+    save(c)
+    s.send(0x312, struct.pack("<QII", guid(a), src, dst))
+    log(f"GS bag swap: slot {src} <-> {dst} ({name(a['entry'])})")
+    return True
+
+
+def on_item_swap(s, p):
+    """C->S 0x321 CMSG_ITEM_SWAP_BY_SLOT (opcodes.txt): the player dragged a bag item onto another
+    cell. ASSUMED payload: u32 src slot, u32 dst slot, absolute cell numbers like 0x312 uses (reply
+    0x322 SMSG_ITEM_SWAP_BY_SLOT exists but its layout is unverified, so we confirm with 0x312
+    instead). The exact 0x321 layout NEEDS live-client verification."""
+    if len(p) < 8:
+        log(f"GS 0x321 item swap: short packet ({len(p)} bytes)")
+        return
+    src, dst = struct.unpack("<II", p[:8])
+    swap_by_slot(s, src, dst)

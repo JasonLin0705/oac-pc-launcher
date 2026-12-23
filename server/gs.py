@@ -824,6 +824,15 @@ def on_sort_bag(s, p):
         items.sort_bag(s)
 
 
+@handler(0x321)
+def on_bag_move(s, p):
+    """C->S 0x321 CMSG_ITEM_SWAP_BY_SLOT (opcodes.txt): drag a bag item onto another cell. The
+    parse + swap live in items.on_item_swap (payload assumed u32 src, u32 dst; see the note there).
+    Named on_bag_move so it doesn't shadow the 0x313 gear-swap handler (also on_item_swap)."""
+    if getattr(s, "hero", None) is not None:
+        items.on_item_swap(s, p)
+
+
 @handler(0x420)
 def on_chat(s, p):
     chat.on_chat(s, p)
