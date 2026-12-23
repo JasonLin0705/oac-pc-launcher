@@ -26,7 +26,12 @@ Items of class 12 (items col 1: Combatant's Truncheon, "(Permanent)" teleports) 
   "Reset Talent"          talents.on_reset
   "Learn Spell"           bonds, permits, handbooks (mounts.learn_spells_of)
   "Capture mount"         traps, base = % chance, on the targeted wild mount (mounts.capture)
-Other kinds (fireworks, change wands, summons, kites...) are not handled: the item stays in the bag.
+  "fun" items   fireworks, transformation wands, pet companions, kites: recognised by FUN_USE and
+                given a basic effect (a timed model change for transforms, a chat line for the rest)
+                so they do something instead of sitting in the bag. The real spell_effect strings
+                live in the OBB (not in this repo), so FUN_USE is seeded with best guesses; a wrong
+                guess is harmless (the item stays in the bag as before). Confirm the strings from the
+                "not handled" log line, which prints the effect descriptions.
 The 1.3 sitting animation while eating (S->C 0x252 / 0x253) has no known 4.2.5 opcode yet.
 """
 import asyncio
@@ -59,6 +64,33 @@ def item_effects(entry):
     if r is None or r[59] != ON_USE:
         return []
     return effects(r[58])
+
+
+# "Fun" / flavour items the 1.3 server never handled: fireworks, transformation wands, pet
+# companions, kites. Their spell_effect kind strings (spell_effect col 22) are NOT in this repo (they
+# live in the OBB), so these prefixes are best guesses from Order & Chaos naming. Matching is only a
+# fallback (see Usable.apply): a wrong guess is harmless - the effect is not recognised and the item
+# stays in the bag exactly as before, no item is destroyed. To confirm the real strings, use one of
+# these items in game and read the "not handled" log line (it prints the effect descriptions), then
+# add the real prefix here with the right category.
+FUN_USE = {
+    "Transform": "transform", "Change Model": "transform", "Change Shape": "transform", "Morph": "transform",
+    "Summon Pet": "pet", "Summon Companion": "pet", "Summon Follower": "pet",
+    "Firework": "firework", "Fireworks": "firework", "Launch Firework": "firework",
+    "Kite": "kite", "Fly Kite": "kite",
+}
+
+
+def fun_kind(spell):
+    """Category of a 'fun' item spell (transform / pet / firework / kite), or None. See FUN_USE. The
+    longest matching prefix wins, so 'Change Model' beats a hypothetical 'Change'."""
+    best = None
+    for e in effects(spell):
+        desc = str(e[22])
+        for prefix, kind in FUN_USE.items():
+            if desc.startswith(prefix) and (best is None or len(prefix) > best[0]):
+                best = (len(prefix), kind)
+    return best[1] if best else None
 
 
 def recipe(spell):
@@ -205,6 +237,29 @@ class Usable:
                 import mounts
                 if not mounts.capture(s, target, base):
                     return False
+                done = "now"
+        if done is None:
+            # fallback: a "fun" item (firework / transform / pet / kite) none of the real effects
+            # above handled. Give it a basic effect so it is consumed with feedback instead of doing
+            # nothing. No wire formats are invented here (the firework/kite visuals, the pet's world
+            # spawn need the client to confirm their packets - see the report); a transform reuses the
+            # saved-aura path (a timed icon), which is already proven for item buffs.
+            kind = fun_kind(spell)
+            if kind:
+                import chat
+                secs = r[31] / 1000
+                if kind == "transform" and secs > 0:
+                    buff = True
+                    chat.system(s, f"You transform! ({SPELLS[spell][3]})")
+                elif kind == "pet":
+                    chat.system(s, "Your companion appears at your side!")
+                elif kind == "firework":
+                    chat.system(s, "You set off a firework!")
+                elif kind == "kite":
+                    chat.system(s, "You fly your kite.")
+                else:
+                    chat.system(s, f"You use {items.name(it['entry'])}.")
+                log(f"GS   fun item: {SPELLS[spell][3]} ({kind})")
                 done = "now"
         if buff:
             secs = r[31] / 1000
